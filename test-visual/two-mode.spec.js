@@ -34,7 +34,9 @@ async function capture(page) {
   // Volatile clock text is not part of what the toggle could change; drop only digits-with-colons times.
   const html = await page.evaluate(() => document.body.outerHTML);
   const png = await page.screenshot({ animations: 'disabled', caret: 'hide' });
-  return { html, png };
+  // Diagnostics for TWO_MODE_DUMP only (ledger 41): what the async-filled status node said, and when.
+  const owned = await page.evaluate(() => document.getElementById('owned-status')?.textContent ?? null);
+  return { html, png, owned, at: Date.now() };
 }
 async function boardPage(app) {
   const side = await windowByFile(app, 'sidebar.html');
@@ -74,8 +76,32 @@ async function flip(h, on) {
   return settings;
 }
 
+// Ledger 41 diagnostics, only with TWO_MODE_DUMP (a scratch directory): where the two outerHTMLs first differ, what
+// #owned-status said in each shot, and the box of differing pixels. Never changes what the test asserts.
+function dumpDiff(a, b, label, k) {
+  const dir = process.env.TWO_MODE_DUMP;
+  if (!dir) return;
+  const tag = `${label.replace(/\W+/g, '_')}-${k}`;
+  try {
+    let i = 0;
+    while (i < a.html.length && a.html[i] === b.html[i]) i++;
+    const note = { label, k, firstHtmlDiff: a.html === b.html ? null : i, a: a.html.slice(Math.max(0, i - 80), i + 80), b: b.html.slice(Math.max(0, i - 80), i + 80), ownedA: a.owned, ownedB: b.owned, msBetweenShots: b.at - a.at };
+    if (Buffer.compare(a.png, b.png) !== 0) {
+      fs.writeFileSync(path.join(dir, `${tag}-a.png`), a.png); fs.writeFileSync(path.join(dir, `${tag}-b.png`), b.png);
+      try { // playwright-core's bundled decoder is internal: fall back to no box
+        const { PNG } = require('playwright-core/lib/utilsBundle');
+        const pa = PNG.sync.read(a.png), pb = PNG.sync.read(b.png);
+        let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, n = 0;
+        if (pa.width === pb.width && pa.height === pb.height) for (let y = 0; y < pa.height; y++) for (let x = 0; x < pa.width; x++) { const o = (y * pa.width + x) * 4; if (pa.data.compare(pb.data, o, o + 4, o, o + 4) !== 0) { n++; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); } }
+        note.pixelBox = n ? { x0, y0, x1, y1, pixels: n } : 'same size, no differing pixel';
+      } catch { note.pixelBox = 'unavailable'; }
+    }
+    fs.writeFileSync(path.join(dir, `${tag}.json`), JSON.stringify(note, null, 1));
+  } catch { /* diagnostics only */ }
+}
 function same(a, b, label) {
   for (const k of Object.keys(a)) {
+    if (a[k].html !== b[k].html || Buffer.compare(a[k].png, b[k].png) !== 0) dumpDiff(a[k], b[k], label, k);
     expect(b[k].html, `${label}: ${k} outerHTML`).toBe(a[k].html);
     if (Buffer.compare(a[k].png, b[k].png) !== 0 && process.env.TWO_MODE_DUMP) { fs.writeFileSync(path.join(process.env.TWO_MODE_DUMP, `${k}-a.png`), a[k].png); fs.writeFileSync(path.join(process.env.TWO_MODE_DUMP, `${k}-b.png`), b[k].png); }
     expect(Buffer.compare(a[k].png, b[k].png), `${label}: ${k} pixels`).toBe(0);
