@@ -46,6 +46,7 @@ module.exports = {
 
   mac: {
     ...base.mac,
+    extraResources: [...(base.mac?.extraResources ?? []), { from: 'native/keeper-focus-build/keeper-socket.node', to: 'native/keeper-socket.node' }],
     // Ad-hoc ('-') until a Developer ID is provided. electron-builder 26
     // skips the custom sign hook (build/sign.js) when it finds no identity,
     // which would leave only the linker's signature and the calendar helper

@@ -762,6 +762,11 @@
     if (!document.hidden) { void refresh(); void refreshOwned(); void dir?.refresh(); dir?.reannounce?.(); }
     void dir?.takeHint?.();
   });
+  $('open-terminal').addEventListener('click', async () => {
+    const out = $('terminal-open-status'); out.hidden = false;
+    let r; try { r = await api.openTerminal?.(); } catch {}
+    out.textContent = r?.ok ? 'Opening Plexiform Terminal…' : r?.code === 'NOT_INSTALLED' ? 'Install Plexiform Terminal from Settings → AI tools, then try again.' : 'Focus this Sessions page and try again. If the terminal still cannot open, check Settings → AI tools.';
+  });
   $('refresh').addEventListener('click', () => { void refresh(); void dir?.refresh(); });
   for (const filter of filters) $(`${filter}-filter`).addEventListener('change', () => { clearInteractions(); if (snapshot) renderWork(); });
   $('clear-filters').addEventListener('click', () => { filters.forEach(filter => { $(`${filter}-filter`).value = ''; }); clearInteractions(); if (snapshot) renderWork(); });

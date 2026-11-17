@@ -9,6 +9,7 @@
 // Ghostty Dock's binary is also `ghostty`, so the bare `ghostty` alias can't
 // tell it from stock Ghostty: pickTerminal relies on the recorded hostApp.
 const APP_ALIASES = {
+  'Plexiform Terminal': ['Plexiform Terminal'],
   'Ghostty Dock': ['Ghostty Dock'],
   Ghostty: ['ghostty'],
   iTerm2: ['iTerm2', 'iTerm'],

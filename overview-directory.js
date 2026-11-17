@@ -514,8 +514,12 @@
   }
   function renderSummary(data) {
     const c = data.entries, kids = c.flatMap(e => e.children), f = e => freshNow(e, data).freshness === 'recent';
-    const metrics = [[c.length, data.view === 'mine' ? 'My sessions' : 'Shared sessions'], [c.filter(e => f(e) && isWorking(e)).length, W.headingOf('working')], [[...c, ...kids].filter(e => f(e) && e.input).length, W.headingOf('needs')], [kids.length, 'Child agents']];
-    return metrics.map(([n, l]) => { const m = el('div', '', 'metric'); m.append(el('strong', String(n)), el('span', l)); return m; });
+    // Personal paused tasks still require an answer even when no current
+    // report is available. Count the same reported input records as the
+    // project buckets; each row retains its explicit freshness warning.
+    const input = [...c, ...kids].filter(e => e.input && (data.view === 'mine' || f(e))).length;
+    const metrics = [[c.length, data.view === 'mine' ? 'My sessions' : 'Shared sessions'], [c.filter(e => f(e) && isWorking(e)).length, W.headingOf('working')], [input, W.headingOf('needs')], [kids.length, 'Child agents']];
+    return metrics.map(([n, l]) => { const m = el('div', '', 'metric'); if (l === W.headingOf('needs') && data.view === 'mine') m.title = 'Reported requests, including paused sessions. Check each row’s freshness before acting.'; m.append(el('strong', String(n)), el('span', l)); return m; });
   }
   function teamFilters(data) {
     for (const f of TEAM_FILTERS) {

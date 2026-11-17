@@ -88,12 +88,11 @@ function hostIs(s, app, termProgram) {
 // as one of a closed set of display names, or null. Raw host strings never
 // leave main. The order and the host-over-TERM_PROGRAM rule are hostIs's, and
 // each pair is the one its focus adapter uses (iterm.js, terminal-app.js).
-// Plexiform Terminal has no app id until that app ships; its row is inert.
-const PLEXIFORM_TERMINAL_APP = null;
+const PLEXIFORM_TERMINAL_APP = 'Plexiform Terminal';
 const ORIGINS = Object.freeze([
   ['iTerm', 'iTerm2', 'iTerm.app'],
   ['Terminal', 'Terminal', 'Apple_Terminal'],
-  ['Plexiform Terminal', PLEXIFORM_TERMINAL_APP, null],
+  ['Plexiform Terminal', PLEXIFORM_TERMINAL_APP, 'PlexiformTerminal'],
 ]);
 function originOf(s) {
   if (!s || typeof s !== 'object') return null;

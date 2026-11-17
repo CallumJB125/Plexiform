@@ -18,3 +18,4 @@ build/release-floor.json
 
 # Separate terminal preview's generated signed helper bundle.
 /native/keeper-build/
+/native/keeper-focus-build/

@@ -1925,6 +1925,7 @@ const PresenceOwner=require('./src/presence-owner').createPresenceOwner({presenc
 // QoL4a: the one folder name a notification's "Show in Overview" hands My sessions' search (10 s, taken once).
 const OverviewMineHint=require('./src/overview-mine-hint.js').createMineHint();
 const OverviewMain=require('./src/overview-main').createOverviewMain({
+ openTerminal:async current=>{const p=await detectTerminal(true);if(!current())return{ok:false,code:'FOCUS'};return p.app?TerminalGet.open(p.app.path):{ok:false,code:'NOT_INSTALLED'};},
   buddy:()=>buddyWin,chatPreview:CHAT_PREVIEW,presenceOwner:PresenceOwner,mineHint:OverviewMineHint,sessions:()=>aggregateState().sessions||[],
   // Burst's loose ends per repository (BurstIpc is created further down; null until then and whenever Burst lacks the check).
   looseEnds:()=>{try{return BurstIpc.looseEndsView();}catch{return null;}},

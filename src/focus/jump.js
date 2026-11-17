@@ -63,6 +63,7 @@ function createJumper({ localHost, platform, focus, activate, explainer, adopt =
 
   // QoL1: every miss says plainly why. `r` is the last adapter's answer, or null when nothing was recorded.
   async function missed(r, session, stale) {
+    if (r?.adapter === 'plexiform-terminal' && r.note) return { app: null, exact: false, cant: r.note };
     if (r && (r.sibling || r.selected || r.detached)) return cantJump(r, session);
     if (r && r.ambiguous) {
       const app = String(r.adapter || '').startsWith('ghostty-dock') ? 'Ghostty Dock' : 'Ghostty';

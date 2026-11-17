@@ -489,6 +489,19 @@ test('My sessions PR 3: grouped by project name with bucket counts; one name in 
   } finally { s.close(); }
 });
 
+test('My sessions counts a reported input request with unknown freshness consistently with its project bucket', async () => {
+  const s = stack();
+  try {
+    s.raw.push({ sessionId: 'pending-unknown', source: 'codex', signal: 'permission-ask', cwd: '/Users/me/paused-project' });
+    await s.ready(); await s.poll();
+    const metric = [...s.$('mine-summary').querySelectorAll('.metric')].find(m => m.textContent.endsWith('Needs you'));
+    assert.equal(metric.querySelector('strong').textContent, '1');
+    assert.match(metric.title, /paused sessions/);
+    assert.ok([...s.$('mine-list').querySelectorAll('summary')].some(m => m.textContent === 'Needs you (1)'));
+    assert.match(s.$('mine-list').textContent, /Freshness unknown/);
+  } finally { s.close(); }
+});
+
 test('My sessions PR 3: a fold is saved only in Project mode; Status and AI tool write nothing; the choice and folds come back', async () => {
   const STORE = 'plexiform.overview.mine.groups.v1';
   const s = stack({ scripts: ['src/session-pins.js'] });

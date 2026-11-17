@@ -95,6 +95,15 @@ test('events other than SessionStart record no terminal', () => withHome((home) 
   assert.equal(readSession(home).terminal, undefined);
 }));
 
+test('Plexiform Terminal is recorded by bundle and TERM_PROGRAM without inheriting another host', () => withHome(home => {
+  runHook(home, 'session-start', { TERM_PROGRAM: 'PlexiformTerminal' });
+  assert.equal(readSession(home).hostApp, 'Plexiform Terminal');
+  assert.equal(readSession(home).terminal.env.TERM_PROGRAM, 'PlexiformTerminal');
+  runHook(home, 'session-start', { __CFBundleIdentifier: 'dev.plexiform.terminal', TERM_PROGRAM: 'unknown' }, { session_id: 'own-terminal' });
+  const own = JSON.parse(fs.readFileSync(path.join(home, 'sessions', `${HOST}-own-terminal.json`)));
+  assert.equal(own.hostApp, 'Plexiform Terminal');
+}));
+
 test('a resume in another tab and app replaces the recorded tab and host', () => withHome((home) => {
   runHook(home, 'session-start', { ITERM_SESSION_ID: `w0t0p0:${UUID}`, __CFBundleIdentifier: 'com.googlecode.iterm2' });
   assert.equal(readSession(home).hostApp, 'iTerm2');

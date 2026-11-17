@@ -50,8 +50,9 @@ test('originOf: a closed label set, host app first, TERM_PROGRAM only without on
   assert.equal(originOf(env('Apple_Terminal')), 'Terminal');
   assert.equal(originOf({ hostApp: 'Warp', ...env('Apple_Terminal') }), null, 'a recorded host wins over TERM_PROGRAM');
   for (const s of [null, undefined, {}, { hostApp: 'Ghostty' }, env('vscode'), { hostApp: '/Applications/iTerm.app' }, env('iterm2 ')]) assert.equal(originOf(s), null, JSON.stringify(s));
-  // Plexiform Terminal has no app id yet: nothing maps to it.
-  for (const s of [{ hostApp: 'Plexiform Terminal' }, env('Plexiform Terminal'), { hostApp: null }]) assert.equal(originOf(s), null);
+  assert.equal(originOf({ hostApp: 'Plexiform Terminal' }), 'Plexiform Terminal');
+  assert.equal(originOf(env('PlexiformTerminal')), 'Plexiform Terminal');
+  for (const s of [env('Plexiform Terminal'), { hostApp: null }]) assert.equal(originOf(s), null);
 });
 
 test('gate on: the sidebar reads a fixed projection of the session rows', async () => {

@@ -3,7 +3,7 @@ const {createOverviewService,response}=require('./overview-service');
 // Exact visible main-app Overview document owns passive reads.
 // Foreground focus remains required for every action and effect.
 // Directory inputs (owned, shares, hubTeams, teamHub) are main-only; see overview-service.
-function createOverviewMain({buddy,sessions,work,managed,openManaged,messageManaged,now,owned,shares,hubTeams,teamHub,followups,followupScope,followupLocal,shareView=null,presence,presenceView,presenceOwner=null,looseEnds=null,accountName=null,ownedThreads=null,chatPreview=false,mineHint=null}){
+function createOverviewMain({buddy,sessions,work,managed,openManaged,messageManaged,now,owned,shares,hubTeams,teamHub,followups,followupScope,followupLocal,shareView=null,presence,presenceView,presenceOwner=null,looseEnds=null,accountName=null,ownedThreads=null,chatPreview=false,mineHint=null,openTerminal=null}){
  let authority=null,stopped=false;
  function owner(readOnly=false){const b=buddy(),c=readOnly?(b?.overviewReadContext?.()??b?.overviewContext?.()):b?.overviewContext?.();if(!c||!readOnly&&!c.foreground||!c.window||!c.contents||c.window.isDestroyed()||c.contents.isDestroyed()||!c.contents.mainFrame||!Number.isSafeInteger(c.generation))return null;return{buddy:b,window:c.window,contents:c.contents,frame:c.contents.mainFrame,generation:c.generation,document:c.document??null};}
  const equal=(a,b)=>!!a&&!!b&&a.buddy===b.buddy&&a.window===b.window&&a.contents===b.contents&&a.frame===b.frame&&a.generation===b.generation&&a.document===b.document;
@@ -78,6 +78,7 @@ function createOverviewMain({buddy,sessions,work,managed,openManaged,messageMana
  const adopt=before=>{if(authority&&!equal(authority,before))service.invalidate();authority=before;};
  return{
   register(ipc){
+   ipc.handle('overview:terminal-open',async(e,...args)=>{const before=owner();if(!allowed(e,before)||args.length||typeof openTerminal!=='function')return{ok:false,code:'UNAVAILABLE'};return openTerminal(()=>same(before));});
    ipc.handle('overview:state',async(e,...args)=>{const side=fromSidebarDoc(e);if(side)return sidebarState(side,args);const before=owner(true);if(!allowed(e,before)||!(args.length===0||args.length===1&&args[0]&&typeof args[0]==='object'&&!Array.isArray(args[0])&&Object.keys(args[0]).length===0))return null;
     adopt(before);const result=await service.snapshot();if(!same(before,true))return null;
     // Recompute focus after the final await; this changes only public controls.

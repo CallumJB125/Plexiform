@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "plexiform:keeper-protocol/v1",
   "title": "Plexiform session keeper control messages, protocol v1.0",
-  "description": "Exactly v1.0. Receivers ignore unknown fields (plan-agent-terminal §R2.3.4), so a peer must not reject an inbound frame with this strict schema; it pins what v1.0 senders emit.",
+  "description": "Exactly v1.0. Receivers ignore unknown fields (plan-agent-terminal \u00a7R2.3.4), so a peer must not reject an inbound frame with this strict schema; it pins what v1.0 senders emit. The focus-receipt-v1 capability adds separately named strict focus variants; clients must see that capability before sending them. Historical cap-off transcripts remain valid.",
   "$defs": {
     "v": {
       "const": 1
@@ -1190,6 +1190,12 @@
         },
         {
           "$ref": "#/$defs/handoff"
+        },
+        {
+          "$ref": "#/$defs/focus.reveal"
+        },
+        {
+          "$ref": "#/$defs/focus.shown"
         }
       ]
     },
@@ -1227,6 +1233,9 @@
         },
         {
           "$ref": "#/$defs/handoff.event"
+        },
+        {
+          "$ref": "#/$defs/focus.reveal.event"
         }
       ]
     },
@@ -1240,8 +1249,204 @@
         },
         {
           "$ref": "#/$defs/event"
+        },
+        {
+          "$ref": "#/$defs/focus.byTty.reply"
+        },
+        {
+          "$ref": "#/$defs/focus.reveal.reply"
         }
       ]
+    },
+    "focus.reveal": {
+      "type": "object",
+      "required": [
+        "v",
+        "op",
+        "id",
+        "sessionId",
+        "tty",
+        "pid",
+        "startedAt"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "op": {
+          "const": "reveal"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/sessionId"
+        },
+        "tty": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "startedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "additionalProperties": false
+    },
+    "focus.shown": {
+      "type": "object",
+      "required": [
+        "v",
+        "op",
+        "id",
+        "sessionId",
+        "token"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "op": {
+          "const": "shown"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/sessionId"
+        },
+        "token": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
+      },
+      "additionalProperties": false
+    },
+    "focus.reveal.event": {
+      "type": "object",
+      "required": [
+        "v",
+        "ev",
+        "sessionId",
+        "token"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "ev": {
+          "const": "reveal"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/sessionId"
+        },
+        "token": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
+      },
+      "additionalProperties": false
+    },
+    "focus.byTty.reply": {
+      "type": "object",
+      "required": [
+        "v",
+        "re",
+        "ok",
+        "code",
+        "text",
+        "sessionId",
+        "tty",
+        "pid",
+        "startedAt",
+        "state"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "re": {
+          "$ref": "#/$defs/id"
+        },
+        "ok": {
+          "const": true
+        },
+        "code": {
+          "const": null
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "sessionId": {
+          "$ref": "#/$defs/sessionId"
+        },
+        "tty": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "startedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "state": {
+          "const": "running"
+        }
+      },
+      "additionalProperties": false
+    },
+    "focus.reveal.reply": {
+      "type": "object",
+      "required": [
+        "v",
+        "re",
+        "ok",
+        "code",
+        "text",
+        "sessionId",
+        "shown"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "re": {
+          "$ref": "#/$defs/id"
+        },
+        "ok": {
+          "const": true
+        },
+        "code": {
+          "const": null
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "sessionId": {
+          "$ref": "#/$defs/sessionId"
+        },
+        "shown": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

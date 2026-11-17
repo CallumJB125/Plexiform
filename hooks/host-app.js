@@ -1,6 +1,7 @@
 // Host-app names from a bundle id or an executable path, shared by the hook
 // (hooks/set-status.js) and its tests. No requires: the hook loads it on every event.
 const BUNDLE_APPS = {
+  'dev.plexiform.terminal': 'Plexiform Terminal',
   'com.mitchellh.ghostty': 'Ghostty',
   // Ghostty Dock is a separate app built on Ghostty: its sessions must not be
   // recorded as stock Ghostty, or a click would script the wrong app.
@@ -22,6 +23,7 @@ const BUNDLE_APPS = {
 };
 // Process (executable) names as they appear in `ps -o comm=`, lowercased.
 const PROCESS_APPS = {
+  'plexiform terminal': 'Plexiform Terminal',
   ghostty: 'Ghostty',
   iterm2: 'iTerm2',
   iterm: 'iTerm2',

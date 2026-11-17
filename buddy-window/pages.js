@@ -32,7 +32,7 @@ const PAGES = [
   // Inbox keeps questions and daily priorities one click away; route IDs stay stable.
   { id: 'waiting', title: 'Waiting on you', icon: 'bell', kind: 'local', file: 'waiting.html', preload: 'waiting-preload.js', query: { embedded: '1' }, group: 'work' },
   { id: 'myday', title: 'My day', icon: 'sun', kind: 'local', file: 'myday.html', preload: 'myday-preload.js', group: 'work' },
-  { id: 'sessions', title: 'Sessions', icon: 'team', kind: 'local', file: 'sessions.html', preload: 'sessions-preload.js', group: 'work' },
+  { id: 'sessions', title: 'Activity', icon: 'team', kind: 'local', file: 'sessions.html', preload: 'sessions-preload.js', group: 'work' },
   { id: 'timeline', title: 'Session timeline', icon: 'layers', kind: 'local', file: 'timeline.html', preload: 'timeline-preload.js', group: 'work', unlisted: true },
   { id: 'checkpoints', title: 'What changed', icon: 'layers', kind: 'local', file: 'checkpoints.html', preload: 'checkpoints-preload.js', group: 'work' },
   // Search across every AI tool's local history (src/memory/search.js registers its IPC).
@@ -125,13 +125,13 @@ const GROUPS = [
 const SECTIONS = [
   { id: 'home', title: 'Home', icon: 'sun', default: 'home', pages: ['home'] },
   { id: 'board', title: 'Projects', icon: 'board', default: 'board', pages: ['board', 'tasks', 'board:table', 'board:history', 'board:calendar', 'board:timeline', 'board:dashboard'] },
-  { id: 'sessions', title: 'Agents', icon: 'layers', default: 'overview', pages: ['overview', 'sessions', 'timeline', 'checkpoints', 'memory', 'discover', 'agents-find'] },
+  { id: 'sessions', title: 'Sessions', icon: 'layers', default: 'overview', pages: ['overview', 'sessions', 'timeline', 'checkpoints', 'memory'] },
   { id: 'inbox', title: 'Inbox', icon: 'bell', default: 'waiting', pages: ['waiting', 'myday'] },
   { id: 'team', title: 'Team', icon: 'team', default: 'team', pages: ['team', 'integrations', 'account'] },
   { id: 'usage', title: 'Usage & cost', icon: 'chart', default: 'usage', heading: 'Workspace', menu: 'more', pages: ['usage', 'stats', 'clients'] },
   // Claude Burst and the usage panel have their own entry (the optimiser page): its sections unfold beneath it while open.
   { id: 'optimiser', title: 'Usage & Burst', icon: 'chart', default: 'optimiser', menu: 'more', pages: ['optimiser'] },
-  { id: 'settings', title: 'Settings', icon: 'gear', default: 'settings', pages: ['settings', 'thismac', 'aitools', 'widget', 'lights', 'hatch', 'phone'] },
+  { id: 'settings', title: 'Settings', icon: 'gear', default: 'settings', pages: ['settings', 'thismac', 'aitools', 'agents-find', 'discover', 'widget', 'lights', 'hatch', 'phone'] },
 ];
 // `menu: false` keeps a section out of the tray and widget menus; `menu: 'more'` lists it in their More submenu.
 // At most six sections are primary; everything else is a page inside one of them.

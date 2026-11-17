@@ -87,6 +87,13 @@ function emitAdapter(payload) {
       // Main lists the thread only if its server holds this rollout open and the rollout names this thread.
       if (meta) next.codexTranscript = payload.transcript_path;
     }
+    // A daemon detached from its TUI has no controlling tty: never invent a
+    // tab identity from inherited environment or a matching project folder.
+    if (event === 'SessionStart' && next.codexInteractive === true && process.env.TERM_PROGRAM === 'PlexiformTerminal') {
+      const terminal = require('./terminal-id.js').captureTerminal({ env: process.env, pid: process.ppid, cwd: payload.cwd,
+        run: (file, args) => require('child_process').execFileSync(file, args, { encoding: 'utf8', timeout: 500 }) });
+      if (terminal.tty) { next.terminal = terminal; next.hostApp = 'Plexiform Terminal'; }
+    }
   } : null;
   const accepted = [];
   for (const e of events) {

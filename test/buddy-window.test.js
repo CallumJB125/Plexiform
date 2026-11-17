@@ -37,7 +37,7 @@ test('the sidebar has at most six primary sections and every page id still resol
 
 test('the sidebar lists every main feature as its own section and reaches every page exactly once', () => {
   assert.deepEqual(SECTIONS.map((s) => s.id), ['home', 'board', 'sessions', 'inbox', 'team', 'usage', 'optimiser', 'settings']);
-  assert.deepEqual(SECTIONS.map((s) => s.title), ['Home', 'Projects', 'Agents', 'Inbox', 'Team', 'Usage & cost', 'Usage & Burst', 'Settings']);
+  assert.deepEqual(SECTIONS.map((s) => s.title), ['Home', 'Projects', 'Sessions', 'Inbox', 'Team', 'Usage & cost', 'Usage & Burst', 'Settings']);
   assert.deepEqual(FOOTER, ['help', 'feedback', 'updates']);
   const listed = [...SECTIONS.flatMap((s) => s.pages), ...FOOTER];
   assert.equal(new Set(listed).size, listed.length, 'no page in two sections');
@@ -48,7 +48,9 @@ test('the sidebar lists every main feature as its own section and reaches every 
   assert.equal(sectionOf('sessions'), 'sessions');
   assert.equal(sectionOf('optimiser'), 'optimiser', 'the Usage optimiser is the Usage & Burst entry\'s page');
   assert.equal(sectionOf('tasks'), 'board');
-  assert.equal(pageById('sessions').title, 'Sessions');
+  assert.equal(pageById('sessions').title, 'Activity');
+  assert.equal(sectionOf('agents-find'), 'settings');
+  assert.equal(sectionOf('discover'), 'settings');
   assert.equal(pageById('tasks').title, 'Tasks');
   assert.equal(sectionOf('aitools'), 'settings');
   assert.equal(sectionOf('help'), null, 'footer links are not in a section');

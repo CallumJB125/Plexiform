@@ -10,11 +10,14 @@ const path = require('path');
 const { execFile } = require('child_process');
 const Ids = require('./ids.js');
 const { isDirWithin } = require('../bounded-io.js');
+const KeeperFocus = require('../keeper-protocol/focus-client');
+const keeperPolicy = require('../../package.json');
 
 // tmux first: inside tmux the outer terminal's ids describe the tab the tmux
 // server was started from, not this pane.
 const ADAPTERS = [
   require('./tmux.js'),
+  require('./plexiform-terminal.js'),
   require('./iterm.js'),
   require('./terminal-app.js'),
   // Before ghostty.js: Ghostty Dock is built on Ghostty, but a different app.
@@ -79,7 +82,7 @@ function tmuxServerOk(sock, pid) {
 }
 
 function makeContext(over = {}) {
-  return { exec, which, isDir, tmuxServerOk, now: Date.now, platform: process.platform, onNeeds: async () => {}, ...over };
+  return { exec, which, isDir, tmuxServerOk, now: Date.now, platform: process.platform, onNeeds: async () => {}, keeperFocusConnect: options => KeeperFocus.connect({ ...options, development: keeperPolicy.plexiformSignedMac !== true, team: keeperPolicy.plexiformMacTeam || '' }), ...over };
 }
 
 // `clock` is shared with the nested lookup of a tmux client's outer tab, so
@@ -96,6 +99,7 @@ async function focusSession(session, over = {}, adapters = ADAPTERS, clock = nul
     return ctx.exec(file, args, { ...opts, timeout: Math.min(cap, left, opts.timeout || cap) }); // privacy-flow: terminal-jump
   };
   ctx.focusOuter = (outer) => focusSession(outer, { ...over, outer: true }, adapters.filter((a) => a.id !== 'tmux'), deadline);
+  ctx.remaining = () => Math.max(0, deadline.at - ctx.now());
   // Inside tmux it is the pane or nothing: every other id the session holds
   // belongs to some other tab, and landing there would be reported as exact.
   const tried = Ids.inTmux(session) && !ctx.outer ? adapters.filter((a) => a.id === 'tmux') : adapters;
@@ -106,6 +110,9 @@ async function focusSession(session, over = {}, adapters = ADAPTERS, clock = nul
     let can = false;
     try { can = a.canHandle(session, ctx); } catch { can = false; }
     if (!can) continue;
+    // Reopening our detached Terminal window can take a moment; success still
+    // requires the exact driver's shown receipt and cancellation stays live.
+    if (a.id === 'plexiform-terminal') deadline.at = Math.max(deadline.at, ctx.now() + 8000);
     try {
       const hint = a.needs ? await ctx.onNeeds(a.needs) : null;
       if (hint && hint.patient) deadline.at = Math.max(deadline.at, ctx.now() + PROMPT_TIMEOUT_MS);

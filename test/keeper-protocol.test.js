@@ -18,7 +18,7 @@ const validator = import('../board/tasks-api/validate.js');
 test('every v1 transcript frame parses against the schema', async () => {
   const { validate } = await validator;
   const all = transcripts();
-  assert.equal(all.length, 12);
+  assert.equal(all.length, 13);
   for (const { name, frames } of all) for (const [i, f] of frames.entries()) {
     const where = `${name}:${i + 1}`;
     assert.ok(['c>k', 'k>c'].includes(f.dir), where);
@@ -54,6 +54,30 @@ test('the schema rejects what v1 senders never send', async () => {
 test('the schema keeps to the in-repo validator\'s keywords', async () => {
   const { keywordsUsed, KEYWORDS } = await validator;
   for (const k of keywordsUsed(schema)) assert.ok(KEYWORDS.includes(k), `keyword ${k}`);
+});
+
+test('focus receipt extension pins the tab tuple and nonce after capability negotiation', async () => {
+  const { validate } = await validator;
+  const frames = transcripts().find(t => t.name === '13-focus-receipt.jsonl').frames;
+  const welcome = frames.find(f => f.json?.welcome)?.json.welcome;
+  assert(welcome.caps.includes('focus-receipt-v1'));
+  const request = frames.find(f => f.json?.op === 'reveal').json;
+  const shown = frames.find(f => f.json?.op === 'shown').json;
+  assert.equal(validate(schema, 'focus.reveal', request), null);
+  assert.equal(validate(schema, 'focus.shown', shown), null);
+  for (const key of ['tty', 'pid', 'startedAt']) {
+    const partial = { ...request }; delete partial[key];
+    assert.notEqual(validate(schema, 'focus.reveal', partial), null, key);
+  }
+  const noNonce = { ...shown }; delete noNonce.token;
+  assert.notEqual(validate(schema, 'focus.shown', noNonce), null);
+  assert.notEqual(validate(schema, 'focus.shown', { ...shown, token: 'stale' }), null);
+  const eventAt = frames.findIndex(f => f.json?.ev === 'reveal');
+  const shownAt = frames.findIndex(f => f.json?.op === 'shown');
+  const confirmedAt = frames.findIndex(f => f.json?.shown === true);
+  assert(eventAt < shownAt && shownAt < confirmedAt, 'a driver receipt precedes control success');
+  assert.equal(frames[eventAt].json.token, shown.token);
+  assert.equal(frames[confirmedAt].json.sessionId, request.sessionId);
 });
 
 test('the control role never gets a data frame, and its refused ops say ROLE', () => {

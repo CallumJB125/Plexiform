@@ -130,6 +130,7 @@ function fullPath() {
 // cached in the session file, so the walk happens once per session at most.
 const { BUNDLE_APPS, appOfExe } = require('./host-app.js');
 const TERM_PROGRAM_APPS = {
+  plexiformterminal: 'Plexiform Terminal',
   ghostty: 'Ghostty',
   'iterm.app': 'iTerm2',
   apple_terminal: 'Terminal',
