@@ -150,6 +150,10 @@ export function openBusLog(file, { now = Date.now } = {}) {
       st(`INSERT INTO bus_notes (note_id, request_key, from_key, from_handle, from_provider, from_folder, to_key, to_handle, text, text_hash, state, created_at, expires_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`).run(n.note_id, n.request_key, n.from_key, n.from_handle, n.from_provider, n.from_folder, n.to_key, n.to_handle, n.text, n.text_hash, n.created_at, n.expires_at);
     },
+    // Receipt projection deliberately selects no bodies, session keys or folders.
+    noteReceipts(limit = 1000) {
+      return st('SELECT note_id, from_handle, to_handle, state, created_at, notified_at, read_at, expires_at FROM bus_notes ORDER BY created_at DESC, note_id LIMIT ?').all(limit);
+    },
     noteByRequest(requestKey) { return st('SELECT * FROM bus_notes WHERE request_key = ?').get(requestKey) ?? null; },
     noteDuplicate(fromKey, toKey, hash, since) { return st(`SELECT * FROM bus_notes WHERE from_key = ? AND to_key = ? AND text_hash = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 1`).get(fromKey, toKey, hash, since) ?? null; },
     countNotes({ fromKey, toKey = null, since }) {

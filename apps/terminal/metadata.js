@@ -403,7 +403,14 @@ function readTrace(files, now = Date.now(), opts = {}) { return readBus(files, n
 function readBus(files, now = Date.now(), { windowMs = 2 * LANE_MS, cap = 1024 * 1024 } = {}) {
   const lines = [];
   for (const file of [].concat(files)) lines.push(...tailLines(file, cap));
-  return { handoffs: handoffsFrom(lines, now, windowMs), notes: notesFrom(lines, now, windowMs) };
+  const receipts = [];
+  for (const dir of new Set([].concat(files).map(file => path.dirname(file)))) {
+    try {
+      const doc = readJsonCached(path.join(dir, 'note-receipts.json'), 1024 * 1024);
+      if (doc?.v === 1 && Array.isArray(doc.notes)) receipts.push(...doc.notes.slice(0, 1000));
+    } catch { /* no receipt projection: trace-only notes remain explicitly unknown */ }
+  }
+  return { handoffs: handoffsFrom(lines, now, windowMs), notes: notesFrom(lines, now, windowMs, receipts) };
 }
 // The trace is append-only between rotations: while the inode is the same and
 // the file only grew, just the new bytes are read; a rotation (new inode), a
@@ -438,13 +445,26 @@ function tailLines(file, cap) {
   } catch { traceTails.delete(file); return []; /* no trace file */ } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 // Notes between sessions: who wrote to whom and when, never the note itself.
-function notesFrom(lines, now, windowMs) {
+function notesFrom(lines, now, windowMs, receipts = []) {
   const byRef = new Map(), handle = (v) => typeof v === 'string' && HANDLE.test(v) ? v : null;
   for (const e of lines) {
     if (!e || e.op !== 'note' || e.result !== 'ok' || typeof e.ref !== 'string' || !NOTE.test(e.ref) || !Number.isFinite(e.t) || now - e.t > windowMs || now - e.t < -60000) continue;
     const from = handle(e.from_handle), to = handle(e.to);
     if (!from || !to || byRef.has(e.ref)) continue;
     byRef.set(e.ref, { id: crypto.createHash('sha256').update(e.ref).digest('hex').slice(0, 12), from, to, ago_ms: Math.max(0, now - e.t) });
+  }
+  const labels = { queued: 'Queued', notified: 'Notice printed · not read', read: 'Read by recipient tool', expired: 'Expired unread' };
+  const rank = { queued: 0, notified: 1, expired: 2, read: 3 };
+  const states = new Map();
+  for (const e of receipts) {
+    if (!e || !NOTE.test(e.note_id || '') || !handle(e.from) || !handle(e.to) || !Object.hasOwn(rank, e.state) || !Number.isFinite(e.t) || now - e.t > windowMs || now - e.t < -60000) continue;
+    const old = states.get(e.note_id);
+    if (old && rank[old.state] >= rank[e.state]) continue;
+    states.set(e.note_id, e);
+  }
+  for (const [ref, e] of states) {
+    byRef.set(ref, { id: crypto.createHash('sha256').update(ref).digest('hex').slice(0, 12), from: e.from, to: e.to,
+      ago_ms: Math.max(0, now - e.t), state: e.state, receiptLabel: labels[e.state] });
   }
   return [...byRef.values()].sort((a, b) => b.ago_ms - a.ago_ms).slice(-60);
 }

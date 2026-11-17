@@ -91,7 +91,7 @@ export function createAgentBus({ engine, dataDir, now = Date.now, log: logger })
   const append = (ev, keys) => log.append(ev, keys);
   const systemSource = { device_id: deviceId, agent_id: 'bus:local:dispatcher', provider: 'bus', tier: 'person', identity_source: 'local_token' };
   // Notes (plan-agent-awareness §3.6): main's ops only; their events carry handles and states, never the text.
-  const notes = createNotes({ log, now, halted: () => log.state('halted', false),
+  const notes = createNotes({ log, now, receiptFile: path.join(dataDir, 'note-receipts.json'), halted: () => log.state('halted', false),
     record: (kind, data) => append(envelope({ topic: 'note', kind, handoff: null, source: systemSource, data })) });
 
   async function gitTop(dir) {

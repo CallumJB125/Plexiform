@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs';
 import { connect } from '../../tasks-api/client.js';
 import { openBusLog, RETENTION_MS } from '../bus/local-log.js';
 import { createNotes } from '../bus/notes.js';
@@ -23,7 +24,7 @@ function world() {
   const log = openBusLog(path.join(dir, 'bus.db'), { now });
   const events = [];
   let halted = false;
-  const notes = createNotes({ log, now, halted: () => halted, record: (kind, data) => events.push({ kind, data }) });
+  const notes = createNotes({ log, now, receiptFile: path.join(dir, 'note-receipts.json'), halted: () => halted, record: (kind, data) => events.push({ kind, data }) });
   let n = 0;
   const send = (text, { from = X, to = Y, request_id = `req-${String(++n).padStart(8, '0')}`, ...more } = {}) => notes.op('note', { from, to: { key: to.key, handle: to.handle }, text, request_id, ...more });
   // As main reads: the bodies, then notes_ack for them (two-phase, PR B review point 4).
@@ -318,4 +319,22 @@ test('L3 (PR #35 review): a handoff main marks after_note records it on the offe
     assert.equal(ev.data.after_note, undefined);
     assert.doesNotMatch((await b.bus('read', { topic: 'handoff' })).events.find((e) => e.handoff_id === plain.handoff_id).text, /read a note/);
   } finally { await b.cleanup(); }
+});
+
+ test('receipt projection survives restart, duplicates and late notices without bodies', () => {
+  const w = world();
+  try {
+    const n = w.send('PRIVATE BODY');
+    const snapshot = () => JSON.parse(fs.readFileSync(path.join(w.dir, 'note-receipts.json'), 'utf8'));
+    assert.equal(snapshot().notes[0].state, 'queued');
+    w.notes.op('notified', { to: { key: Y.key }, note_ids: [n.note_id] });
+    assert.equal(snapshot().notes[0].state, 'notified');
+    w.read();
+    w.notes.op('notified', { to: { key: Y.key }, note_ids: [n.note_id, n.note_id] });
+    assert.equal(snapshot().notes[0].state, 'read');
+    assert(!JSON.stringify(snapshot()).includes('PRIVATE BODY'));
+    fs.unlinkSync(path.join(w.dir, 'note-receipts.json'));
+    createNotes({ log: w.log, receiptFile: path.join(w.dir, 'note-receipts.json') });
+    assert.equal(snapshot().notes[0].state, 'read');
+  } finally { w.close(); }
 });

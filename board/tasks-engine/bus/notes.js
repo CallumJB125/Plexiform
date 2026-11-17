@@ -6,6 +6,8 @@
 // Ops: note, notes (unread ones, still unread), notes_ack (main has their bodies: now read), notes_pending (main's
 // notices after a restart), notified (main saw the notice written).
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { NoteArgs, NotesArgs, NotesAckArgs, NotifiedArgs, NOTE_LIMITS, issue } from '../../shared/bus-schema.js';
 import untrustedFrame from '../../shared/untrusted-frame.cjs';
 
@@ -19,9 +21,24 @@ const clean = (s) => fold(s).slice(0, NOTE_LIMITS.text);
 const HALTED = Object.freeze({ reason: 'HALTED', message: 'The agent bus is stopped on this Mac, so notes are held. Your person can resume it from the tray or Sessions.' });
 
 /** log: openBusLog(); halted(): whether the bus is stopped; record(kind, data): a note.* event without the text. */
-export function createNotes({ log, now = Date.now, halted = () => false, record = () => {} }) {
+export function createNotes({ log, now = Date.now, halted = () => false, record = () => {}, receiptFile = null }) {
   const parse = (S, a) => { const r = S.safeParse(a ?? {}); return r.success ? { args: r.data } : { refusal: { reason: 'VALIDATION', message: issue(r) } }; };
-  const mark = (kind, rows) => { for (const r of rows) record(kind, { note_id: r.note_id, from: r.from_handle, to: r.to_handle }); };
+  // Rebuild from committed DB state, not event arrival order. Also repairs a
+  // crash between the DB commit and rename on the next op or helper restart.
+  function project() {
+    if (!receiptFile) return;
+    let temp;
+    try {
+      const rows = log.noteReceipts().map((r) => ({ note_id: r.note_id, from: r.from_handle, to: r.to_handle,
+        state: r.state, t: r.created_at, notified_at: r.notified_at, read_at: r.read_at, expires_at: r.expires_at }));
+      temp = path.join(path.dirname(receiptFile), `.note-receipts-${crypto.randomBytes(8).toString('hex')}`);
+      fs.writeFileSync(temp, JSON.stringify({ v: 1, notes: rows }), { mode: 0o600, flag: 'wx' });
+      fs.renameSync(temp, receiptFile);
+    } catch { /* Derived metadata must never turn a committed note into a failed op. */ }
+    finally { if (temp) try { fs.unlinkSync(temp); } catch {} }
+  }
+  project();
+  const mark = (kind, rows) => { project(); for (const r of rows) record(kind, { note_id: r.note_id, from: r.from_handle, to: r.to_handle }); };
 
   function expire() { mark('note.expired', log.expireNotes(now())); }
 

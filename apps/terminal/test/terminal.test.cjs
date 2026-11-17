@@ -413,3 +413,22 @@ test('remote guards stay main-only when metadata is prepared for tab association
   fs.writeFileSync(path.join(dir, 'prefix.json'), JSON.stringify({ sessionId: 'remote:reported', claudePid: 1235, updatedAt: new Date().toISOString() }));
   const prefixed = meta.readMetadata(dir, Date.now(), { isAlive: () => true }).find(r => r.pid === 1235); assert.equal(prefixed.remote, true); assert(!JSON.stringify(prefixed).includes('remote:reported'));
 });
+
+test('receipt projection is metadata-only and terminal states resist duplicate/out-of-order snapshots', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-receipts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'bus-trace.jsonl'), now = Date.now();
+  const base = { note_id: 'note_0123456789abcdef0123', from: 'codex-site-ab12', to: 'claude-site-ab12', t: now - 1000, text: 'SECRET' };
+  const meta = require('../metadata');
+  for (const states of [['read', 'queued', 'notified', 'read'], ['queued', 'notified', 'read']]) {
+    fs.writeFileSync(path.join(dir, 'note-receipts.json'), JSON.stringify({ v: 1, notes: states.map(state => ({ ...base, state })) }));
+    meta.clearCache();
+    const [note] = meta.readBus(file, now).notes;
+    assert.equal(note.state, 'read'); assert.equal(note.receiptLabel, 'Read by recipient tool');
+    assert(!JSON.stringify(note).includes('SECRET')); assert(!JSON.stringify(note).includes('note_'));
+  }
+  for (const state of ['queued', 'notified', 'expired']) {
+    fs.writeFileSync(path.join(dir, 'note-receipts.json'), JSON.stringify({ v: 1, notes: [{ ...base, state }] }));
+    meta.clearCache(); assert.equal(meta.readBus(file, now).notes[0].state, state);
+  }
+});
