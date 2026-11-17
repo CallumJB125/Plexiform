@@ -174,7 +174,7 @@
       : { black: '#1c1e23', red: '#ec7b72', green: '#6cc596', yellow: '#e2b45f', blue: '#7fa8eb', magenta: '#c19be6', cyan: '#6cc4cf', white: '#cfd3da', brightBlack: '#5f6673', brightRed: '#ff978e', brightGreen: '#8ad9ad', brightYellow: '#f0cb85', brightBlue: '#9dbff5', brightMagenta: '#d4b6f2', brightCyan: '#8fd8e0', brightWhite: '#f4f5f7' };
     return { background: v('--terminal'), foreground: v('--term-fg'), cursor: v('--term-fg'), cursorAccent: v('--terminal'), selectionBackground: light ? '#b6cdf580' : '#3d5a8a99', ...ansi };
   };
-  const terminalShown = () => workspaceMode === 'terminal' && view.name === 'session' && activeId && view.key === `k:${activeId}`;
+  const terminalShown = () => view.name === 'session' && activeId && view.key === `k:${activeId}`;
   function scheduleFit() {
     if (fitFrame) return;
     fitFrame = requestAnimationFrame(() => {
@@ -614,6 +614,7 @@
   const SUB_STATE = s => s === 'working' || s === 'running' ? 'working' : s === 'waiting' ? 'needs' : s === 'failed' ? 'stuck' : s === 'done' ? 'check' : 'idle';
   function renderSessionHead(item) {
     const row = item.row || {};
+    $('agent-dock-title').textContent = item.type === 'tab' && item.session.kind === 'shell' && !item.row ? 'Terminal' : `${item.tool} session`;
     const ind = $('session-ind'); ind.dataset.s = item.status; ind.setAttribute('aria-label', STATUS[item.status].label); ind.setAttribute('role', 'img');
     $('session-project').textContent = item.project;
     $('session-ext').hidden = item.type !== 'external';
@@ -771,10 +772,13 @@
     $('mode-project').disabled = !tab;
     $('mode-project').setAttribute('aria-pressed', String(workspaceMode === 'project'));
     $('mode-terminal').setAttribute('aria-pressed', String(workspaceMode === 'terminal'));
-    $('terminal-view').hidden = !tab || workspaceMode !== 'terminal';
+    $('terminal-view').hidden = !tab;
     $('detail-view').hidden = tab || workspaceMode !== 'terminal';
     $('project-view').hidden = !tab || workspaceMode !== 'project';
-    $('rail').hidden = !railVisible; $('rail-resizer').hidden = !railVisible;
+    document.querySelector('.session-body').classList.toggle('ide-mode', tab && workspaceMode === 'project');
+    $('agent-dock-head').hidden = !tab || workspaceMode !== 'project';
+    $('agent-resizer').hidden = !tab || workspaceMode !== 'project';
+    $('rail').hidden = !railVisible; $('rail-resizer').hidden = !railVisible || workspaceMode === 'project';
     $('toggle-rail').setAttribute('aria-pressed', String(railVisible));
     projectView.show(tab ? item.session.sessionId : null, tab && workspaceMode === 'project' && selectedId === item.session.sessionId);
     renderSessionHead(item); renderRail(item); renderStatusline();
@@ -923,8 +927,26 @@
   });
   $('nav-overview').addEventListener('click', () => show({ name: 'overview' }));
   for (const mode of ['terminal', 'project']) $('mode-' + mode).addEventListener('click', () => {
-    workspaceMode = mode; renderSession();
+    workspaceMode = mode; if (mode === 'project') railVisible = false; renderSession(); scheduleFit();
     if (mode === 'terminal') { scheduleFit(); term?.focus(); }
+  });
+  $('agent-expand').addEventListener('click', () => { workspaceMode = 'terminal'; render(); scheduleFit(); term?.focus(); });
+  const resizeAgent = width => {
+    const max = Math.min(700, Math.max(300, document.querySelector('.session-body').clientWidth - 280));
+    const value = Math.max(300, Math.min(max, width));
+    document.documentElement.style.setProperty('--agent-width', value + 'px'); $('agent-resizer').setAttribute('aria-valuenow', String(value)); scheduleFit();
+  };
+  $('agent-resizer').addEventListener('pointerdown', event => {
+    event.preventDefault(); const start = event.clientX, width = $('terminal-view').getBoundingClientRect().width;
+    $('agent-resizer').setPointerCapture(event.pointerId);
+    const move = next => resizeAgent(width + start - next.clientX);
+    const end = () => { $('agent-resizer').removeEventListener('pointermove', move); $('agent-resizer').removeEventListener('pointerup', end); $('agent-resizer').removeEventListener('pointercancel', end); };
+    $('agent-resizer').addEventListener('pointermove', move); $('agent-resizer').addEventListener('pointerup', end); $('agent-resizer').addEventListener('pointercancel', end);
+  });
+  $('agent-resizer').addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault(); event.stopPropagation();
+    resizeAgent(event.key === 'Home' ? 300 : event.key === 'End' ? 700 : $('terminal-view').getBoundingClientRect().width + (event.key === 'ArrowLeft' ? 20 : -20));
   });
   $('toggle-rail').addEventListener('click', () => { railVisible = !railVisible; renderSession(); scheduleFit(); });
   const resizeRail = value => {
@@ -965,8 +987,11 @@
     if (event.key === 'Escape' && view.name === 'session' && !terminalShown()) { show({ name: 'overview' }); return; }
     if (!event.metaKey || event.altKey || event.ctrlKey) return;
     const key = event.key.toLowerCase(), stop = () => { event.preventDefault(); event.stopPropagation(); };
-    if (key === 't' && !event.shiftKey) { stop(); void startTab('shell'); }
-    else if (key === 'p' && !event.shiftKey) { stop(); if ($('palette').hidden) openPalette(); else closePalette(); }
+    if (key === 'e' && event.shiftKey && view.name === 'session' && itemByKey(view.key)?.type === 'tab') { stop(); workspaceMode = workspaceMode === 'terminal' ? 'project' : 'terminal'; if (workspaceMode === 'project') railVisible = false; render(); scheduleFit(); }
+    else if (key === 't' && !event.shiftKey) { stop(); void startTab('shell'); }
+    else if (key === 'p' && !event.shiftKey && workspaceMode === 'project') { stop(); $('project-search').focus(); $('project-search').select(); }
+    else if (key === 'p') { stop(); if ($('palette').hidden) openPalette(); else closePalette(); }
+    else if (key === '`' && workspaceMode === 'project') { stop(); term?.focus(); }
     else if (key === 'j' && !event.shiftKey) { stop(); nextNeeds(); }
     else if (key === '0') { stop(); show({ name: 'overview' }); }
     else if (/^[1-9]$/.test(key)) { const target = shortcutItems()[Number(key) - 1]; if (target) { stop(); closePalette(false); open(target); } }
@@ -978,7 +1003,7 @@
   new ResizeObserver(() => { if (view.name === 'overview') requestAnimationFrame(() => { fitLabels(); drawArrows(); }); }).observe($('lanes'));
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (term) term.options.theme = theme(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleFit(); });
-  window.addEventListener('focus', () => { if (terminalShown() && $('palette').hidden) term?.focus(); });
+  window.addEventListener('focus', () => { if (terminalShown() && $('palette').hidden && !document.activeElement?.closest('#project-view')) term?.focus(); });
   // Elapsed times and lanes keep moving between state pushes.
   setInterval(() => { if (!document.hidden) render(); }, 15000);
 

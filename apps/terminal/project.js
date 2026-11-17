@@ -1,5 +1,5 @@
 'use strict';
-// A local, read-only project browser. Main chooses the folder from the selected
+// A local project browser/editor. Main chooses the folder from the selected
 // keeper session or a native folder picker. The renderer gets opaque file IDs,
 // never a general filesystem or command interface.
 const fs = require('node:fs/promises');
@@ -9,6 +9,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { scopeForRoot } = require('./project-scope');
+const { createProjectEdits } = require('./project-edit');
 const MAX_FILES = 800, MAX_BYTES = 128 * 1024, TTL = 5 * 60 * 1000;
 const label = value => String(value).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 600);
 const within = (root, file) => file === root || file.startsWith(root + path.sep);
@@ -30,6 +31,7 @@ function changesOf(output) {
 }
 function createProjectReader({ now = Date.now } = {}) {
   const capabilities = new Map();
+  const edits = createProjectEdits();
   async function snapshot(cwd, { query = '' } = {}) {
     if (typeof query !== 'string' || query.length > 200) throw Error('Use a file search of 200 characters or fewer.');
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw Error('Choose a local project folder.');
@@ -65,7 +67,7 @@ function createProjectReader({ now = Date.now } = {}) {
     if (root !== cap.root) throw Error('The project folder changed. Refresh the project.');
     const file = path.join(root, name);
     if (!within(root, file)) throw Error('That file is outside this project.');
-    let content = null, fileNotice = null;
+    let content = null, fileNotice = null, editable = {};
     try {
       let current = root;
       for (const part of name.split('/')) {
@@ -84,6 +86,8 @@ function createProjectReader({ now = Date.now } = {}) {
         if (bytesRead > MAX_BYTES) throw Error('This file is larger than the 128 KB preview limit.');
         if (bytes.subarray(0, bytesRead).includes(0)) throw Error('Binary file: text preview is unavailable.');
         content = bytes.subarray(0, bytesRead).toString('utf8');
+        if (!Buffer.from(content).equals(bytes.subarray(0, bytesRead))) throw Error('This file is not UTF-8 text.');
+        if (before.nlink === 1) editable = edits.grant(root, name, bytes.subarray(0, bytesRead));
       } finally { await handle.close(); }
     } catch (e) {
       if (e.code !== 'ENOENT') return { id, path: label(name), content: null, fileNotice: e.message, diff: null, diffNotice: 'No preview was opened.', capturedAt: now() };
@@ -94,9 +98,9 @@ function createProjectReader({ now = Date.now } = {}) {
     const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames'];
     const [unstaged, staged] = await Promise.all([git(root, [...args, '--', name]), git(root, [...args, '--cached', '--', name])]);
     const diff = [staged ? 'STAGED CHANGES\n' + staged : '', unstaged ? 'WORKING CHANGES\n' + unstaged : ''].filter(Boolean).join('\n');
-    return { id, path: label(name), content, fileNotice, diff: diff.length <= MAX_BYTES ? diff : null,
+    return { id, path: label(name), content, fileNotice, ...editable, diff: diff.length <= MAX_BYTES ? diff : null,
       diffNotice: diff.length > MAX_BYTES ? 'This diff is larger than the 128 KB preview limit.' : !diff ? 'No tracked diff. Untracked files appear in the file preview.' : null, capturedAt: now() };
   }
-  return { snapshot, read };
+  return { snapshot, read, save: edits.save, release: edits.release };
 }
 module.exports = { createProjectReader, changesOf, MAX_FILES, MAX_BYTES };

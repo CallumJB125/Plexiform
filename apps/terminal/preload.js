@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('terminal', Object.freeze({
   reconnect: () => invoke('reconnect'),
   focusShown: value => invoke('focus-shown', value),
   project: value => invoke('project', value),
+  drafts: value => invoke('drafts', value),
   onData: callback => subscribe('data', callback),
   onState: callback => subscribe('state', callback),
   onNotice: callback => subscribe('notice', callback),

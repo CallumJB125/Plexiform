@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script defer src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script defer src="editor.bundle.js"></script>
   <script defer src="project-view.js"></script>
   <script defer src="app.js"></script>
 </head>
@@ -78,20 +79,20 @@
             </div>
           </div>
           <div id="session-chips" class="session-chips"></div>
-          <div class="workspace-switch" role="group" aria-label="Workspace view"><button id="mode-terminal" aria-pressed="true">Terminal</button><button id="mode-project" aria-pressed="false">Project</button></div>
+          <div class="workspace-switch" role="group" aria-label="Workspace view"><button id="mode-terminal" aria-pressed="true">Terminal</button><button id="mode-project" aria-pressed="false" title="Files, editor and the same live agent (⌘⇧E)">IDE</button></div>
           <div class="session-actions"><button id="toggle-rail" aria-pressed="true" title="Show or hide the plan and agents">Agents</button><button id="detach" title="Hide this terminal and keep its process running">Detach</button><button id="stop" class="danger" title="End this terminal's process">Stop…</button></div>
         </header>
         <div class="session-body">
           <div id="terminal-view" class="pane terminal-pane" hidden>
-            <div class="terminal-frame"><div id="terminal" role="region" aria-label="Terminal output" hidden></div></div>
+            <header id="agent-dock-head" class="agent-dock-head" hidden><strong id="agent-dock-title">Agent session</strong><span>Same live session</span><button id="agent-expand" title="Expand to Terminal">↗</button></header><div class="terminal-frame"><div id="terminal" role="region" aria-label="Terminal output" hidden></div></div>
           </div>
           <div id="detail-view" class="pane detail-pane scroll" hidden><div id="detail-body" class="detail-page"></div></div>
-          <div id="project-view" class="pane project-pane" aria-label="Project files and changes" hidden>
+          <div id="project-view" class="pane project-pane" aria-label="IDE files and editor" hidden>
             <header class="project-head"><div><strong id="project-name">Project</strong><div id="project-summary" class="sub">Choose a local Git project.</div></div><button id="project-open">Open project…</button><button id="project-refresh">Refresh</button></header>
-            <div class="project-body"><aside class="project-explorer" aria-label="Project files"><label class="sr-only" for="project-search">Find a project file</label><input id="project-search" type="search" maxlength="200" placeholder="Find a file…" autocomplete="off"><div id="project-files" class="scroll" role="group" aria-label="Files"></div></aside><section class="project-preview"><div class="project-filebar"><span id="project-file-name">Select a file</span><div class="workspace-switch" role="group" aria-label="File preview"><button id="project-source" aria-pressed="true">File</button><button id="project-diff" aria-pressed="false">Changes</button></div></div><p id="project-message" class="project-message" role="status">Open a project to inspect its files and changes alongside this session.</p><pre id="project-code" class="project-code scroll" tabindex="0" aria-label="Read-only project file" hidden></pre></section></div>
-            <footer id="project-footer" class="project-footer">Local files · read-only</footer>
+            <div class="project-body"><aside class="project-explorer" aria-label="Project files"><label class="sr-only" for="project-search">Find a project file</label><input id="project-search" type="search" maxlength="200" placeholder="Find a file…" autocomplete="off"><div id="project-files" class="scroll" role="group" aria-label="Files"></div></aside><section class="project-preview"><div id="editor-tabs" class="editor-tabs" role="tablist" aria-label="Open files"></div><div class="project-filebar"><span id="project-file-name">Select a file</span><div class="workspace-switch" role="group" aria-label="File preview"><button id="project-source" aria-pressed="true">Code</button><button id="project-diff" aria-pressed="false">Changes</button></div><button id="editor-reload" title="Reload this file from disk">Reload</button><button id="editor-save" disabled>Save ⌘S</button></div><p id="project-message" class="project-message" role="status">Open a project to inspect its files and changes alongside this session.</p><div id="project-editor" class="project-editor" hidden></div><p id="editor-status" class="editor-status" role="status"></p><div id="editor-confirm" class="editor-confirm" hidden><span>Reloading discards this unsaved draft.</span><button id="editor-confirm-reload">Reload file</button><button id="editor-keep">Keep editing</button></div><pre id="project-code" class="project-code scroll" tabindex="0" aria-label="Read-only project file" hidden></pre></section></div>
+            <footer id="project-footer" class="project-footer">Local project files</footer>
           </div>
-          <div id="rail-resizer" class="rail-resizer" role="separator" aria-label="Resize plan and agents" aria-orientation="vertical" aria-valuemin="220" aria-valuemax="480" aria-valuenow="300" tabindex="0"></div>
+          <div id="agent-resizer" class="rail-resizer agent-resizer" role="separator" aria-label="Resize agent session" aria-orientation="vertical" aria-valuemin="300" aria-valuemax="700" aria-valuenow="400" tabindex="0" hidden></div><div id="rail-resizer" class="rail-resizer" role="separator" aria-label="Resize plan and agents" aria-orientation="vertical" aria-valuemin="220" aria-valuemax="480" aria-valuenow="300" tabindex="0"></div>
           <aside id="rail" class="rail scroll" aria-label="Agents in this session"></aside>
         </div>
         <footer id="statusline" class="statusline" aria-label="Session status"></footer>

@@ -44,7 +44,8 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
     const metadataDir = () => labArg ? path.join(app.getPath('userData'), 'fixture-metadata') : path.join(os.homedir(), '.claude-traffic-light/sessions');
     // Plexiform's own app data (card records, the Tasks helper's trace copy).
     const plexiformDir = () => labArg ? dataDir() : path.join(os.homedir(), 'Library/Application Support/Plexiform');
-    const projectFolders = new Map(), projectTokens = new Map(), chosenProjects = new Set();
+    const projectFolders = new Map(), projectTokens = new Map(), editSessions = new Map(), chosenProjects = new Set();
+    let dirtyDocuments = 0;
     let projectRequest = 0;
     // Folder git status is cached and refreshed in the background so a slow
     // repository never delays the session list.
@@ -97,12 +98,26 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
     handle('project', true, async (value, event) => {
       const id = value?.sessionId, session = sessions.find(s => s.sessionId === id);
       if (!session || active !== id) throw Error('Select this terminal session before opening its project.');
-      if (!['snapshot', 'open', 'file'].includes(value?.action)) throw Error('Choose a supported project action.');
+      if (!['snapshot', 'open', 'file', 'save', 'release'].includes(value?.action)) throw Error('Choose a supported project action.');
       const epoch = selectedEpoch, request = ++projectRequest;
       const current = () => { assertDocument(event, true); if (epoch !== selectedEpoch || active !== id || request !== projectRequest) throw Error('Session selection changed. Open the project again.'); };
+      if (value.action === 'release') {
+        const owners = editSessions.get(value.editToken);
+        if (owners?.has(id)) {
+          if (owners.size === 1 && !projectReader.release(value.editToken)) return { ok: false };
+          owners.delete(id); if (!owners.size) editSessions.delete(value.editToken);
+        }
+        return { ok: true };
+      }
+      if (value.action === 'save') {
+        if (!editSessions.get(value.editToken)?.has(id)) throw Error('Reopen this file in the selected session before saving.');
+        return { saved: await projectReader.save(value.editToken, value.revision, value.content, { keep: () => { current(); return true; } }) };
+      }
       if (value.action === 'file') {
         if (projectTokens.get(id) !== value.token) throw Error('Refresh the selected project before opening a file.');
-        const file = await projectReader.read(value.token, value.fileId); current(); return { file };
+        const file = await projectReader.read(value.token, value.fileId); current();
+        if (file.editToken) { const owners = editSessions.get(file.editToken) || new Set(); owners.add(id); editSessions.set(file.editToken, owners); }
+        return { file };
       }
       let cwd = projectFolders.get(id) || session.cwd;
       if (value.action === 'open') {
@@ -115,6 +130,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
       if (value.action === 'open') chosenProjects.add(id);
       return { project };
     }, { inlineErrors: true });
+    handle('drafts', false, value => { if (Number.isSafeInteger(value?.count) && value.count >= 0 && value.count <= 64) dirtyDocuments = value.count; return { ok: true }; });
     function refresh() {
       if (polling) { refreshQueued = true; return polling; }
       polling = (async () => {
@@ -352,13 +368,15 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
       target.on('notice', notice); target.on('closed', () => { if (attachedClient === target) channel = null; lastSent = ''; send('state', snapshot()); notice('Session Keeper disconnected. Choose Reconnect in the sidebar; tabs were not retried.'); });
     }
     app.on('second-instance', () => { window?.show(); window?.focus(); });
-    app.on('before-quit', () => { quitting = true; client?.close(); for (const previous of legacyClients.values()) previous.close(); });
+    const keepDrafts = () => dirtyDocuments > 0 && dialog.showMessageBoxSync(window, { type: 'question', message: 'Keep editing your unsaved files?', detail: 'Closing now discards unsaved editor drafts. Your terminal processes keep running.', buttons: ['Keep editing', 'Discard drafts and close'], defaultId: 0, cancelId: 0 }) === 0;
+    app.on('before-quit', event => { if (keepDrafts()) { event.preventDefault(); return; } dirtyDocuments = 0; quitting = true; client?.close(); for (const previous of legacyClients.values()) previous.close(); });
     app.on('window-all-closed', () => app.quit());
     app.whenReady().then(async () => {
       // No View menu: ⌘0–9, ⌘J, ⌘P and ⌘T belong to the window, and reload/zoom are not offered.
       Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
       window = new BrowserWindow({ width: 1360, height: 860, minWidth: 820, minHeight: 540, show: false, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 18 }, title: manifest.development ? 'Plexiform Terminal · Development Preview' : 'Plexiform Terminal', backgroundColor: nativeTheme.shouldUseDarkColors ? '#0e0f12' : '#f7f7f8', webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, webSecurity: true, devTools: false } });
       keepSpellcheckOffline(window.webContents.session);
+      window.on('close', event => { if (!quitting && keepDrafts()) event.preventDefault(); else dirtyDocuments = 0; });
       window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       window.webContents.on('will-navigate', (e) => e.preventDefault());
       window.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));

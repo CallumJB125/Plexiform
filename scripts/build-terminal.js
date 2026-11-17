@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
+require('./build-terminal-editor');
 if (process.platform !== 'darwin') throw Error('The Session Keeper preview currently requires macOS.');
 if (!process.argv.includes('--development') || process.env.PLEXIFORM_REQUIRE_SIGNING === '1') throw Error('Public Terminal distribution is disabled until Developer ID, notarization and native acceptance pass. Use --development for an explicitly labeled local preview.');
 const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, stdio: 'inherit', ...options });
