@@ -378,7 +378,7 @@ function readRoster(dataDir, now = Date.now()) {
     for (const [key, v] of Object.entries(doc.self && typeof doc.self === 'object' ? doc.self : {}).slice(0, 500)) {
       if (!v || typeof v !== 'object' || v.allowed !== true) continue;
       // notices: unread notes for this session (ids only; counted, never shown).
-      out.self.set(key, { handle: typeof v.handle === 'string' && HANDLE.test(v.handle) ? v.handle : null, board: boardView(v.board), notesWaiting: v.caps?.notes === true && Array.isArray(v.notices) ? Math.min(v.notices.length, 99) : null });
+      out.self.set(key, { handle: typeof v.handle === 'string' && HANDLE.test(v.handle) ? v.handle : null, board: boardView(v.board), notesAvailable: v.caps?.notes === true, notesWaiting: v.caps?.notes === true && Array.isArray(v.notices) ? Math.min(v.notices.length, 99) : null });
     }
   } catch { /* no roster: bus fields stay absent */ }
   return out;

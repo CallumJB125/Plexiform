@@ -21,7 +21,7 @@ test('versioned keepers retain their own sessions and overlapping channel number
   const fileSystem = { mkdirSync() {}, lstatSync: () => ({ isDirectory: () => true, isSymbolicLink: () => false, uid: process.getuid(), mode: 0o40700 }), existsSync: file => file.endsWith('k1-b1.sock'), watch() { throw Error('not watched in fixture'); } };
   const meta = { readMetadata: () => [], readSpend: () => ({ usd: null, byCwd: new Map() }), readCi: () => new Map(), ciForRepository: () => null, readRoster: () => ({ bus: null, peers: [], self: new Map() }), readCards: () => new Map(), readBus: () => ({ handoffs: [], notes: [] }), gitInfo: async () => null, trackTimeline() {}, trackAgents() {} };
   const electron = { app, BrowserWindow: Window, ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, dialog: { showMessageBox: async (...args) => { dialogs.push(args); return confirm(); } }, nativeTheme: { shouldUseDarkColors: true }, Menu: { setApplicationMenu() {}, buildFromTemplate: () => [] } };
-  const requireFixture = name => name === 'electron' ? electron : name === 'node:fs' ? fileSystem : name === './tab-association' ? { associateTabs: async () => new Map() } : name === './input' ? require('../input') : name === './keeper-client' ? { KeeperClient: Client } : name === './metadata' ? meta : name === './manifest.json' ? { development: true, team: '', keeperBuild: 2 } : name === './takeover' ? {} : name.endsWith('keeper-socket.node') ? {} : require(name);
+  const requireFixture = name => name === 'electron' ? electron : name === 'node:fs' ? fileSystem : name === './project' ? { createProjectReader: () => ({ snapshot: async () => ({ token: 'project-fixture', files: [] }), read: async () => ({ content: 'fixture' }) }) } : name === './tab-association' ? { associateTabs: async () => new Map() } : name === './input' ? require('../input') : name === './keeper-client' ? { KeeperClient: Client } : name === './metadata' ? meta : name === './manifest.json' ? { development: true, team: '', keeperBuild: 2 } : name === './takeover' ? {} : name.endsWith('keeper-socket.node') ? {} : require(name);
   const timers = new Set(); const interval = (...args) => { const id = setInterval(...args); timers.add(id); return id; };
   t.after(() => { app.emit('before-quit'); for (const id of timers) clearInterval(id); });
   vm.runInNewContext(fs.readFileSync(main, 'utf8'), { require: requireFixture, __dirname: path.dirname(main), process: { ...process, argv: [], resourcesPath: '/fixture/resources' }, Buffer, console, setTimeout, clearTimeout, setInterval: interval, clearInterval });
@@ -33,6 +33,10 @@ test('versioned keepers retain their own sessions and overlapping channel number
   await invoke('select', 'saved-1'); await invoke('write', { sessionId: 'saved-1', data: 'a' });
   assert.equal(calls.filter(c => c.op === 'write').at(-1).build, 1);
   await invoke('select', 'saved-2'); await invoke('write', { sessionId: 'saved-2', data: 'b' });
+  assert((await invoke('project', { sessionId: 'saved-1', action: 'snapshot' })).error, 'a renderer cannot browse another terminal session');
+  assert((await invoke('project', { sessionId: 'saved-2', action: 'file', token: 'invented', fileId: 'x' })).error, 'file reads need the selected session’s issued project grant');
+  const project = await invoke('project', { sessionId: 'saved-2', action: 'snapshot' }); assert.equal(project.project.token, 'project-fixture');
+  const file = await invoke('project', { sessionId: 'saved-2', action: 'file', token: 'project-fixture', fileId: 'x' }); assert.equal(file.file.content, 'fixture');
   assert.equal(calls.filter(c => c.op === 'write').at(-1).build, 2);
   assert(calls.some(c => c.build === 1 && c.op === 'detach'), 'switching keeper detaches only the previous screen channel');
   sent.length = 0; clients.get(1).emit('data', { channel: 1, data: Buffer.from('old') }); clients.get(2).emit('data', { channel: 1, data: Buffer.from('current') });

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script defer src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script defer src="project-view.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -77,13 +78,20 @@
             </div>
           </div>
           <div id="session-chips" class="session-chips"></div>
-          <div class="session-actions"><button id="detach" title="Hide this terminal and keep its process running">Detach</button><button id="stop" class="danger" title="End this terminal's process">Stop…</button></div>
+          <div class="workspace-switch" role="group" aria-label="Workspace view"><button id="mode-terminal" aria-pressed="true">Terminal</button><button id="mode-project" aria-pressed="false">Project</button></div>
+          <div class="session-actions"><button id="toggle-rail" aria-pressed="true" title="Show or hide the plan and agents">Agents</button><button id="detach" title="Hide this terminal and keep its process running">Detach</button><button id="stop" class="danger" title="End this terminal's process">Stop…</button></div>
         </header>
         <div class="session-body">
           <div id="terminal-view" class="pane terminal-pane" hidden>
             <div class="terminal-frame"><div id="terminal" role="region" aria-label="Terminal output" hidden></div></div>
           </div>
           <div id="detail-view" class="pane detail-pane scroll" hidden><div id="detail-body" class="detail-page"></div></div>
+          <div id="project-view" class="pane project-pane" aria-label="Project files and changes" hidden>
+            <header class="project-head"><div><strong id="project-name">Project</strong><div id="project-summary" class="sub">Choose a local Git project.</div></div><button id="project-open">Open project…</button><button id="project-refresh">Refresh</button></header>
+            <div class="project-body"><aside class="project-explorer" aria-label="Project files"><label class="sr-only" for="project-search">Find a project file</label><input id="project-search" type="search" placeholder="Find a file…" autocomplete="off"><div id="project-files" class="scroll" role="group" aria-label="Files"></div></aside><section class="project-preview"><div class="project-filebar"><span id="project-file-name">Select a file</span><div class="workspace-switch" role="group" aria-label="File preview"><button id="project-source" aria-pressed="true">File</button><button id="project-diff" aria-pressed="false">Changes</button></div></div><p id="project-message" class="project-message" role="status">Open a project to inspect its files and changes alongside this session.</p><pre id="project-code" class="project-code scroll" tabindex="0" aria-label="Read-only project file" hidden></pre></section></div>
+            <footer id="project-footer" class="project-footer">Local files · read-only</footer>
+          </div>
+          <div id="rail-resizer" class="rail-resizer" role="separator" aria-label="Resize plan and agents" aria-orientation="vertical" aria-valuemin="220" aria-valuemax="480" aria-valuenow="300" tabindex="0"></div>
           <aside id="rail" class="rail scroll" aria-label="Agents in this session"></aside>
         </div>
         <footer id="statusline" class="statusline" aria-label="Session status"></footer>

@@ -383,6 +383,43 @@ button.lane-head:hover .lane-title { text-decoration: underline; text-decoration
 
 @media (max-width: 1180px) { .rail { width: 250px; } .overview-side { width: 250px; } .lanes { --label: 190px; } }
 @media (max-width: 980px) { .sidebar { width: 244px; } .rail, .overview-side { display: none; } .session-chips { display: none; } .lanes { --label: 168px; --tail: 54px; } .stats { gap: 4px 18px; } .stat-value { font-size: 17px; } .view-head { padding: 8px 16px; } .axis-label { padding-left: 16px; } .lane-head { padding-left: 16px; } .lane.sub .lane-head { padding-left: 30px; } }
+
+/* Two views over one live session. The terminal remains mounted in Project. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.workspace-switch { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: 7px; background: var(--raised); -webkit-app-region: no-drag; }
+.workspace-switch button { padding: 3px 9px; border-radius: 5px; color: var(--muted); font-size: 11.5px; }
+.workspace-switch button[aria-pressed=true] { background: var(--sel); color: var(--text); }
+.workspace-switch button:disabled { opacity: .4; }
+.session-body { position: relative; }
+.session-body .rail:not([hidden]) { display: grid; }
+.rail-resizer { width: 5px; flex: none; cursor: col-resize; background: var(--line-soft); touch-action: none; }
+.rail-resizer:hover, .rail-resizer:focus-visible { background: var(--focus); outline: none; }
+.project-pane { background: var(--terminal); }
+.project-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.project-head > div { flex: 1; min-width: 0; }
+.project-head strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.project-head .sub { color: var(--muted); font-size: 11px; margin-top: 3px; overflow-wrap: anywhere; }
+.project-head button { font-size: 11.5px; color: var(--muted); padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; white-space: nowrap; }
+.project-head button:hover { background: var(--hover); color: var(--text); }
+.project-head button:disabled { opacity: .4; }
+.project-body { display: flex; flex: 1; min-height: 0; }
+.project-explorer { display: flex; flex-direction: column; width: 210px; flex: none; border-right: 1px solid var(--line); background: var(--side); min-height: 0; }
+.project-explorer input { margin: 10px 8px; width: calc(100% - 16px); min-width: 0; padding: 5px 7px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface); font-size: 11.5px; }
+#project-files { flex: 1; min-height: 0; padding: 0 5px 12px; }
+.project-file { display: flex; gap: 6px; width: 100%; padding: 5px 7px; border-radius: 5px; font: 11px/1.5 var(--mono); }
+.project-file span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-file:hover { background: var(--hover); }
+.project-file[aria-pressed=true] { background: var(--sel); }
+.project-file .file-state { flex: none; }
+.project-preview { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.project-filebar { display: flex; flex: none; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+#project-file-name { flex: 1; min-width: 0; font: 11.5px var(--mono); overflow-wrap: anywhere; }
+.project-code { flex: 1; min-height: 0; padding: 14px 16px; margin: 0; color: var(--term-fg); font: 12px/1.7 var(--mono); tab-size: 2; white-space: pre; }
+.project-message { margin: 16px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.project-footer { flex: none; padding: 6px 12px; border-top: 1px solid var(--line); color: var(--faint); font-size: 10.5px; overflow-wrap: anywhere; }
+@media (max-width: 1180px) { .project-explorer { width: 175px; } .session-bar { gap: 8px; } .session-actions #detach { display: none; } }
+@media (max-width: 980px) { .session-body .rail:not([hidden]) { position: absolute; right: 0; top: 0; bottom: 0; z-index: 5; max-width: calc(100% - 16px); box-shadow: var(--shadow); } .rail-resizer { display: none; } .session-bar { flex-wrap: wrap; } .project-explorer { width: 160px; } }
+@media (max-width: 680px) { .sidebar { width: 185px; } .project-body { flex-direction: column; } .project-explorer { width: 100%; flex: none; height: 150px; border-right: 0; border-bottom: 1px solid var(--line); } .project-head { flex-wrap: wrap; } .project-head > div { flex-basis: 100%; } .project-filebar { flex-wrap: wrap; } .session-sub { max-width: 220px; } }
 ::-webkit-scrollbar { width: 10px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--faint) 35%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }

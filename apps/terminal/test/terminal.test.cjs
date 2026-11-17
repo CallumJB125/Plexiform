@@ -159,9 +159,9 @@ test('packaged app declares take-over and .command handling without claiming the
   assert.equal(config.mac.extendInfo.PlexiformTakeover, true);
   assert.deepEqual(config.fileAssociations.map((a) => [a.ext, a.rank]), [['command', 'Alternate']]);
   assert(config.files.includes('takeover.js'));
-  assert.equal(require('../package.json').version, '0.3.5');
+  assert.equal(require('../package.json').version, '0.4.0');
   const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
-  assert.doesNotMatch(main, /showOpenDialog/, 'new tabs open without a folder picker');
+  assert.match(main, /handle\('spawn', true, async \(value\) => \(\{ session: await start\(value\?\.kind, folderFor\(value\?\.from\)\) \}\)\)/, 'new tabs open directly in their session/project context');
 });
 test('roster joins by provider|session id, gives board with a fixed reason, counts notes, and is ignored when stale', (t) => {
   const dir = fixtureDir(t), now = Date.parse('2026-11-07T12:00:00Z');
@@ -174,8 +174,8 @@ test('roster joins by provider|session id, gives board with a fixed reason, coun
   write('2026-11-07T11:58:00Z');
   const r = meta.readRoster(dir, now);
   assert.deepEqual(r.bus, { enabled: true, halted: null }); assert.equal(r.peers, 2);
-  assert.deepEqual(r.self.get('claude|s1'), { handle: 'claude-plexiform-ab12', board: { kind: 'team', label: 'On Platform', name: 'Platform', why: 'repo is linked to this team', short: 'repo linked', code: 'linked_repo', pending: false, team: true }, notesWaiting: 2 });
-  assert.deepEqual(r.self.get('codex|s2'), { handle: null, board: { kind: 'personal', label: 'My board', name: 'My board', why: null, short: null, code: null, pending: false, team: false }, notesWaiting: null });
+  assert.deepEqual(r.self.get('claude|s1'), { handle: 'claude-plexiform-ab12', board: { kind: 'team', label: 'On Platform', name: 'Platform', why: 'repo is linked to this team', short: 'repo linked', code: 'linked_repo', pending: false, team: true }, notesAvailable: true, notesWaiting: 2 });
+  assert.deepEqual(r.self.get('codex|s2'), { handle: null, board: { kind: 'personal', label: 'My board', name: 'My board', why: null, short: null, code: null, pending: false, team: false }, notesAvailable: false, notesWaiting: null });
   assert.equal(r.self.has('claude|s3'), false, 'excluded sessions never join');
   write('2026-11-07T11:50:00Z'); assert.equal(meta.readRoster(dir, now).self.size, 0, 'a roster older than five minutes is ignored');
   write('2026-11-07T11:58:00Z'); fs.rmSync(path.join(dir, 'port')); assert.equal(meta.readRoster(dir, now).bus, null, 'no running app, no roster');

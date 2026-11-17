@@ -13,6 +13,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
   const { associateTabs } = require('./tab-association');
   const { readMetadata, readSpend, readCi, ciForRepository, readRoster, readBus, readCards, gitInfo, trackTimeline, trackAgents } = require('./metadata');
   const takeover = require('./takeover');
+  const projectReader = require('./project').createProjectReader();
   const native = require('./native/keeper-socket/keeper-socket.node');
   let window, client, sessions = [], rows = [], active = null, channel = null, selectedEpoch = 0, attaching = null;
   let polling = null, refreshQueued = false, quitting = false, finishStartup;
@@ -43,6 +44,8 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
     const metadataDir = () => labArg ? path.join(app.getPath('userData'), 'fixture-metadata') : path.join(os.homedir(), '.claude-traffic-light/sessions');
     // Plexiform's own app data (card records, the Tasks helper's trace copy).
     const plexiformDir = () => labArg ? dataDir() : path.join(os.homedir(), 'Library/Application Support/Plexiform');
+    const projectFolders = new Map(), projectTokens = new Map(), chosenProjects = new Set();
+    let projectRequest = 0;
     // Folder git status is cached and refreshed in the background so a slow
     // repository never delays the session list.
     function git(cwd) {
@@ -73,6 +76,8 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
         const me = row.key ? roster.self.get(row.key) : null;
         // The roster is current only while Plexiform runs; the card records say where this session's cards went before.
         row.handle = me?.handle ?? null; row.board = me?.board ?? (row.key ? cards.get(row.key) : null) ?? null; row.notesWaiting = me?.notesWaiting ?? null;
+        row.communication = { observed: true, notes: me?.notesAvailable === true, rosterCurrent: Boolean(me), waiting: me?.notesWaiting ?? null };
+        if (row.tabId && row.cwd && !chosenProjects.has(row.tabId)) projectFolders.set(row.tabId, row.cwd);
       }
       rows = observed.map((row) => ({ ...row }));
       sessions = sessions.map((s) => { const info = git(s.cwd); return { ...s, branch: info?.branch ?? null, changes: info ? { count: info.changed, files: info.files } : null }; });
@@ -87,7 +92,28 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== require('node:url').pathToFileURL(html).href) throw Error('Terminal document is not current.');
       if (focused && (!window.isFocused() || !window.isVisible())) throw Error('Focus the terminal window first.');
     };
-    const handle = (name, focused, fn) => ipcMain.handle(`terminal:${name}`, async (event, value) => { assertDocument(event, focused); try { return await fn(value, event); } catch (e) { notice(e.message); return { error: e.message }; } });
+    const handle = (name, focused, fn, { inlineErrors = false } = {}) => ipcMain.handle(`terminal:${name}`, async (event, value) => { assertDocument(event, focused); try { return await fn(value, event); } catch (e) { if (!inlineErrors) notice(e.message); return { error: e.message }; } });
+    handle('project', true, async (value, event) => {
+      const id = value?.sessionId, session = sessions.find(s => s.sessionId === id);
+      if (!session || active !== id) throw Error('Select this terminal session before opening its project.');
+      if (!['snapshot', 'open', 'file'].includes(value?.action)) throw Error('Choose a supported project action.');
+      const epoch = selectedEpoch, request = ++projectRequest;
+      const current = () => { assertDocument(event, true); if (epoch !== selectedEpoch || active !== id || request !== projectRequest) throw Error('Session selection changed. Open the project again.'); };
+      if (value.action === 'file') {
+        if (projectTokens.get(id) !== value.token) throw Error('Refresh the selected project before opening a file.');
+        const file = await projectReader.read(value.token, value.fileId); current(); return { file };
+      }
+      let cwd = projectFolders.get(id) || session.cwd;
+      if (value.action === 'open') {
+        const choice = await dialog.showOpenDialog(window, { title: 'Open a project for this session', properties: ['openDirectory'] });
+        current(); if (choice.canceled || choice.filePaths?.length !== 1) return { cancelled: true };
+        cwd = choice.filePaths[0];
+      }
+      const project = await projectReader.snapshot(cwd); current();
+      projectFolders.set(id, cwd); projectTokens.set(id, project.token);
+      if (value.action === 'open') chosenProjects.add(id);
+      return { project };
+    }, { inlineErrors: true });
     function refresh() {
       if (polling) { refreshQueued = true; return polling; }
       polling = (async () => {
@@ -153,7 +179,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
     // New tabs start where the selected tab is (keeper tab or observed agent),
     // otherwise in the home folder. Paths never come from the renderer.
     function folderFor(from) {
-      const dir = typeof from === 'string' ? (sessions.find((s) => s.sessionId === from)?.cwd ?? observed.find((r) => r.id === from)?.cwd) : null;
+      const dir = typeof from === 'string' ? (projectFolders.get(from) ?? sessions.find((s) => s.sessionId === from)?.cwd ?? observed.find((r) => r.id === from)?.cwd) : null;
       return isDir(dir) ? dir : home();
     }
     async function start(kind, cwd) {

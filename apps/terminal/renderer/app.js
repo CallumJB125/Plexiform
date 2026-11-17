@@ -55,6 +55,8 @@
 
   let snapshot = { sessions: [], rows: [], totals: null, bus: null, handoffs: [], notes: [], connected: null, at: Date.now() };
   let view = { name: 'overview' }, activeId = null, term = null, fitAddon = null, range = 30, boardFilter = null;
+  let workspaceMode = 'terminal', railVisible = !matchMedia('(max-width: 980px)').matches;
+  const projectView = window.createProjectView({ api });
   const OPENED_AT = Date.now();
   let selecting = 0, spawning = false, fitFrame = 0, knownIds = null, items = [], earlierOpen = false;
   const detached = new Set();
@@ -169,7 +171,7 @@
       : { black: '#1c1e23', red: '#ec7b72', green: '#6cc596', yellow: '#e2b45f', blue: '#7fa8eb', magenta: '#c19be6', cyan: '#6cc4cf', white: '#cfd3da', brightBlack: '#5f6673', brightRed: '#ff978e', brightGreen: '#8ad9ad', brightYellow: '#f0cb85', brightBlue: '#9dbff5', brightMagenta: '#d4b6f2', brightCyan: '#8fd8e0', brightWhite: '#f4f5f7' };
     return { background: v('--terminal'), foreground: v('--term-fg'), cursor: v('--term-fg'), cursorAccent: v('--terminal'), selectionBackground: light ? '#b6cdf580' : '#3d5a8a99', ...ansi };
   };
-  const terminalShown = () => view.name === 'session' && activeId && view.key === `k:${activeId}`;
+  const terminalShown = () => workspaceMode === 'terminal' && view.name === 'session' && activeId && view.key === `k:${activeId}`;
   function scheduleFit() {
     if (fitFrame) return;
     fitFrame = requestAnimationFrame(() => {
@@ -246,6 +248,7 @@
   // ---- Navigation --------------------------------------------------------
   function show(next) {
     view = next;
+    if (view.name !== 'session') projectView.show(activeId, false);
     $('overview-view').hidden = view.name !== 'overview';
     $('session-view').hidden = view.name !== 'session';
     if (view.name === 'overview') $('nav-overview').setAttribute('aria-current', 'page'); else $('nav-overview').removeAttribute('aria-current');
@@ -659,7 +662,20 @@
     agents.append(tree);
     if (subs?.total) agents.append(el('p', 'rail-note', subs.total > subs.list.length ? `Showing the newest ${subs.list.length}. Subagents report status and timing, not their tools.` : 'Subagents report status and timing, not their tools.'));
     else if (!row) agents.append(el('p', 'rail-note', item.type === 'tab' && item.session.kind === 'shell' ? 'An agent you start in this shell appears here when Plexiform’s hooks report it.' : 'No agent status reported for this tab yet.'));
-    const sections = [agents];
+    const plan = el('section', 'rail-section');
+    plan.append(el('h2', 'label', 'Plan'));
+    if (row?.tasks) plan.append(el('p', 'rail-note', `${row.tasks.done} of ${row.tasks.created} reported tasks done`));
+    else plan.append(el('p', 'rail-note', 'No plan reported for this session.'));
+    const sections = [plan, agents];
+    if (row) {
+      const comm = el('section', 'rail-section'); comm.append(el('h2', 'label', 'Communication'));
+      comm.append(el('p', 'rail-note', row.communication?.notes === true ? 'Session seen · notes available' : 'Activity seen · notes not confirmed'));
+      if (Number.isSafeInteger(row.notesWaiting) && row.notesWaiting > 0) comm.append(el('p', 'rail-note', `${row.notesWaiting} notes waiting for this agent to read.`));
+      const sent = (snapshot.notes || []).filter(n => row.handle && (n.from === row.handle || n.to === row.handle)).slice(-4).reverse();
+      for (const n of sent) comm.append(el('p', 'rail-note', `${n.from === row.handle ? 'To' : 'From'} ${n.from === row.handle ? n.to : n.from} · sent ${ago(since(n.ago_ms))} · read receipt not recorded`));
+      if (!row.communication?.notes) comm.append(el('p', 'rail-note', 'A connected integration must confirm its own session before exchanging notes. Activity alone does not confirm that connection.'));
+      sections.push(comm);
+    }
     if (hs.length) {
       const sec = el('section', 'rail-section'), h2 = el('div', 'rail-head');
       h2.append(el('h2', 'label', 'Hand-offs'), el('span', 'count', String(hs.length)));
@@ -727,8 +743,16 @@
     const item = itemByKey(view.key);
     if (!item) { show({ name: 'overview' }); return; }
     const tab = item.type === 'tab';
-    $('terminal-view').hidden = !tab;
-    $('detail-view').hidden = tab;
+    if (!tab) workspaceMode = 'terminal';
+    $('mode-project').disabled = !tab;
+    $('mode-project').setAttribute('aria-pressed', String(workspaceMode === 'project'));
+    $('mode-terminal').setAttribute('aria-pressed', String(workspaceMode === 'terminal'));
+    $('terminal-view').hidden = !tab || workspaceMode !== 'terminal';
+    $('detail-view').hidden = tab || workspaceMode !== 'terminal';
+    $('project-view').hidden = !tab || workspaceMode !== 'project';
+    $('rail').hidden = !railVisible; $('rail-resizer').hidden = !railVisible;
+    $('toggle-rail').setAttribute('aria-pressed', String(railVisible));
+    projectView.show(tab ? item.session.sessionId : null, tab && workspaceMode === 'project');
     renderSessionHead(item); renderRail(item); renderStatusline();
     if (!tab) renderDetail(item);
   }
@@ -874,6 +898,28 @@
     finally { $('reconnect').disabled = false; }
   });
   $('nav-overview').addEventListener('click', () => show({ name: 'overview' }));
+  for (const mode of ['terminal', 'project']) $('mode-' + mode).addEventListener('click', () => {
+    workspaceMode = mode; renderSession();
+    if (mode === 'terminal') { scheduleFit(); term?.focus(); }
+  });
+  $('toggle-rail').addEventListener('click', () => { railVisible = !railVisible; renderSession(); scheduleFit(); });
+  const resizeRail = value => {
+    const width = Math.round(Math.max(220, Math.min(480, value)));
+    $('rail').style.width = width + 'px'; $('rail-resizer').setAttribute('aria-valuenow', String(width)); scheduleFit();
+  };
+  $('rail-resizer').addEventListener('pointerdown', event => {
+    if (event.button !== 0) return; event.preventDefault();
+    const startX = event.clientX, width = $('rail').getBoundingClientRect().width;
+    $('rail-resizer').setPointerCapture(event.pointerId);
+    const move = e => resizeRail(width + startX - e.clientX);
+    const end = () => { $('rail-resizer').removeEventListener('pointermove', move); $('rail-resizer').removeEventListener('pointerup', end); $('rail-resizer').removeEventListener('pointercancel', end); };
+    $('rail-resizer').addEventListener('pointermove', move); $('rail-resizer').addEventListener('pointerup', end); $('rail-resizer').addEventListener('pointercancel', end);
+  });
+  $('rail-resizer').addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); event.stopPropagation();
+    const width = $('rail').getBoundingClientRect().width;
+    resizeRail(event.key === 'Home' ? 220 : event.key === 'End' ? 480 : width + (event.key === 'ArrowLeft' ? 20 : -20));
+  });
   $('quick-open').addEventListener('click', openPalette);
   $('next-needs').addEventListener('click', nextNeeds);
   $('dismiss-notice').addEventListener('click', () => { $('notice').hidden = true; });
@@ -920,6 +966,7 @@
     if (typeof event?.sessionId !== 'string') return;
     knownIds?.add(event.sessionId);
     void (async () => {
+      workspaceMode = 'terminal';
       await openTab(event.sessionId);
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       if (event.token && terminalShown() && activeId === event.sessionId && document.hasFocus() && !document.hidden && !$('terminal-view').hidden && !$('terminal').hidden) {
