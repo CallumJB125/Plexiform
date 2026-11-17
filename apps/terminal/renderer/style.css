@@ -337,6 +337,11 @@ button.lane-head:hover .lane-title { text-decoration: underline; text-decoration
 .tree li.depth-2 { margin-left: 32px; }
 .tree li.hand .t-name { color: var(--hand); font-weight: 500; }
 .rail-note { font-size: 11px; color: var(--faint); padding: 0 2px; line-height: 1.5; }
+.project-agent { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; text-align: left; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); width: 100%; }
+.project-agent .ind { margin-top: 3px; }
+.project-agent-name { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.project-agent-doing, .project-agent-meta { grid-column: 2; overflow-wrap: anywhere; font-size: 11px; line-height: 1.4; color: var(--muted); }
+.project-agent-meta { color: var(--faint); }
 .timeline { list-style: none; margin: 0; padding: 0 2px; display: grid; gap: 5px; }
 .timeline li { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
 .timeline li:not(:first-child) { color: var(--muted); }

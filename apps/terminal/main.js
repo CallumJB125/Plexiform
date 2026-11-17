@@ -67,7 +67,8 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
       const traces = labArg ? [path.join(dataDir(), 'bus-trace.jsonl')] : [path.join(dataDir(), 'bus-trace.jsonl'), path.join(plexiformDir(), 'tasks/bus-trace.jsonl')];
       ({ handoffs, notes } = readBus(traces.flatMap((file) => [`${file}.1`, file])));
       for (const row of observed) {
-        const info = git(row.cwd);
+        const info = row.remote ? null : git(row.cwd);
+        row.projectScope = info?.projectScope ?? null;
         row.tabId = tabAssociations.get(row.id) ?? null;
         row.branch = info?.branch ?? null; row.changes = info ? { count: info.changed, files: info.files } : null;
         row.ci = ciForRepository(ci, info);
@@ -80,7 +81,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
         if (row.tabId && row.cwd && !chosenProjects.has(row.tabId)) projectFolders.set(row.tabId, row.cwd);
       }
       rows = observed.map((row) => ({ ...row }));
-      sessions = sessions.map((s) => { const info = git(s.cwd); return { ...s, branch: info?.branch ?? null, changes: info ? { count: info.changed, files: info.files } : null }; });
+      sessions = sessions.map((s) => { const info = git(s.cwd), projectInfo = git(projectFolders.get(s.sessionId) || s.cwd); return { ...s, projectScope: projectInfo?.projectScope ?? null, branch: info?.branch ?? null, changes: info ? { count: info.changed, files: info.files } : null }; });
       // A tick that changed nothing is not sent: the window re-renders on its own clock.
       const next = snapshot(), json = JSON.stringify(next);
       if (json === lastSent) return;

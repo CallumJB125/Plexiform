@@ -8,6 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
+const { scopeForRoot } = require('./project-scope');
 const MAX_FILES = 800, MAX_BYTES = 128 * 1024, TTL = 5 * 60 * 1000;
 const label = value => String(value).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 600);
 const within = (root, file) => file === root || file.startsWith(root + path.sep);
@@ -49,7 +50,7 @@ function createProjectReader({ now = Date.now } = {}) {
     for (const [key, cap] of capabilities) if (now() - cap.at > TTL) capabilities.delete(key);
     while (capabilities.size >= 8) capabilities.delete(capabilities.keys().next().value);
     capabilities.set(token, { root, files, at: now() });
-    return { token, name: label(path.basename(root)), folder: label(root), branch: label(branch.trim()), changed: changes.size,
+    return { token, scope: scopeForRoot(root), name: label(path.basename(root)), folder: label(root), branch: label(branch.trim()), changed: changes.size,
       totalFiles: names.length, limited: names.length > MAX_FILES, capturedAt: now(),
       files: [...files].map(([id, name]) => ({ id, path: label(name), state: changes.get(name) || ([...changes.keys()].some(p => p.endsWith('/') && name.startsWith(p)) ? '??' : '') })) };
   }

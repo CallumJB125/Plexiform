@@ -1,7 +1,7 @@
 'use strict';
 // This view never owns a terminal connection: switching views retains xterm,
 // drafts, the keeper channel, selected session and agent tree.
-window.createProjectView = ({ api }) => {
+window.createProjectView = ({ api, onChange = () => {} }) => {
   const $ = id => document.getElementById(id);
   let sessionId = null, project = null, file = null, fileId = null, mode = 'file', serial = 0, visible = false, loading = false, attempted = false;
   const safe = value => String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '');
@@ -63,7 +63,7 @@ window.createProjectView = ({ api }) => {
         project = null; file = null; fileId = null; files(); preview();
         $('project-summary').textContent = safe(error.message); $('project-footer').textContent = 'Project unavailable · local files were not changed';
       }
-    } finally { loading = false; $('project-refresh').disabled = false; $('project-open').disabled = false; }
+    } finally { loading = false; $('project-refresh').disabled = false; $('project-open').disabled = false; onChange(); }
   }
   $('project-open').addEventListener('click', () => { void load('open'); });
   $('project-refresh').addEventListener('click', () => { void load(); });
@@ -71,6 +71,7 @@ window.createProjectView = ({ api }) => {
   for (const name of ['source', 'diff']) $('project-' + name).addEventListener('click', () => { mode = name === 'source' ? 'file' : 'diff'; preview(); });
   setInterval(() => { if (visible && document.hasFocus() && !document.hidden) void load(); }, 15000);
   return {
+    scope(id) { return id === sessionId ? project?.scope ?? null : null; },
     show(id, on) {
       visible = on;
       if (id !== sessionId) { ++serial; sessionId = id; project = null; file = null; fileId = null; attempted = false; $('project-search').value = ''; $('project-name').textContent = 'Project'; files(); preview(); }

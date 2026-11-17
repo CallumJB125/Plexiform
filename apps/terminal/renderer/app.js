@@ -56,7 +56,10 @@
   let snapshot = { sessions: [], rows: [], totals: null, bus: null, handoffs: [], notes: [], connected: null, at: Date.now() };
   let view = { name: 'overview' }, activeId = null, term = null, fitAddon = null, range = 30, boardFilter = null;
   let workspaceMode = 'terminal', railVisible = !matchMedia('(max-width: 980px)').matches;
-  const projectView = window.createProjectView({ api });
+  const projectView = window.createProjectView({ api, onChange: () => {
+    const item = view.name === 'session' ? itemByKey(view.key) : null;
+    if (item) renderRail(item);
+  } });
   const OPENED_AT = Date.now();
   let selecting = 0, spawning = false, fitFrame = 0, knownIds = null, items = [], earlierOpen = false;
   const detached = new Set();
@@ -667,6 +670,26 @@
     if (row?.tasks) plan.append(el('p', 'rail-note', `${row.tasks.done} of ${row.tasks.created} reported tasks done`));
     else plan.append(el('p', 'rail-note', 'No plan reported for this session.'));
     const sections = [plan, agents];
+    const scope = item.type === 'tab' ? projectView.scope(item.session.sessionId) || item.session.projectScope : row?.projectScope;
+    const peers = el('section', 'rail-section project-agents');
+    peers.setAttribute('aria-label', 'Other agents in this checkout');
+    peers.append(el('h2', 'label', 'Project agents'));
+    const others = scope ? items.filter(other => other.key !== item.key && other.row && other.row.id !== row?.id && other.row.projectScope === scope) : [];
+    if (!others.length) peers.append(el('p', 'rail-note', scope ? 'No other agents reporting from this checkout.' : 'Open a local Git project to match agents to this checkout.'));
+    for (const other of others.slice(0, 12)) {
+      const age = since(other.row.age_ms), fresh = finite(age) && age <= 10 * 60000;
+      const card = el('button', 'project-agent'); card.type = 'button'; card.dataset.peerId = other.row.id;
+      card.title = 'Inspect reported activity';
+      card.append(indicator(fresh ? other.status : 'idle', 'small'), el('span', 'project-agent-name', other.row.handle || other.tool));
+      card.append(el('span', 'project-agent-doing', `${fresh ? '' : 'Last reported: '}${other.waitingOn || other.doing || 'Activity unknown'}`));
+      card.append(el('span', 'project-agent-meta', `${other.tool}${other.row.hostApp ? ' · ' + other.row.hostApp : ''} · ${finite(age) ? ago(age) : 'report time unknown'}${fresh ? '' : finite(age) ? ' · stale' : ' · freshness unknown'}`));
+      card.append(el('span', 'project-agent-meta', fresh && other.row.communication?.notes === true && other.row.communication?.rosterCurrent === true ? 'Notes connected' : 'Activity only · notes not confirmed'));
+      card.addEventListener('click', () => open(itemByKey(other.key)));
+      peers.append(card);
+    }
+    if (others.length > 12) peers.append(el('p', 'rail-note', `Showing 12 of ${others.length}. See Overview for all reported agents.`));
+    peers.append(el('p', 'rail-note', 'Reports from this Mac. File changes are not attributed to individual agents.'));
+    sections.push(peers);
     if (row) {
       const comm = el('section', 'rail-section'); comm.append(el('h2', 'label', 'Communication'));
       comm.append(el('p', 'rail-note', row.communication?.notes === true ? 'Session seen · notes available' : 'Activity seen · notes not confirmed'));

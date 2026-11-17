@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
+const { scopeForFolder } = require('./project-scope');
 const text = (s, n = 80) => typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f‪-‮⁦-⁩]/g, '').slice(0, n) : '';
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -267,7 +268,7 @@ function gitInfo(cwd, { timeout = 2000 } = {}) {
       if (error) return resolve(null);
       const info = parseStatus(stdout);
       execFile('/usr/bin/git', ['--no-optional-locks', '-C', cwd, 'config', '--local', '--get-all', 'remote.origin.url'], options, (remoteError, urls) => { // privacy-flow: terminal-git-local
-        resolve({ ...info, repo: remoteError ? null : originRepo(urls) });
+        void scopeForFolder(cwd, { timeout }).then(projectScope => resolve({ ...info, repo: remoteError ? null : originRepo(urls), projectScope }));
       });
     });
   });
