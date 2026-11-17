@@ -1,0 +1,9 @@
+{"dir":"c>k","type":1,"json":{"v":1,"op":"hello","id":1,"minor":0,"app":"plexiform","version":"1.0.2"}}
+{"dir":"k>c","type":1,"json":{"v":1,"re":1,"ok":true,"code":null,"text":"","welcome":{"minor":0,"keeper":{"version":"0.1.0","build":2},"role":"control","caps":["focus-receipt-v1"]}}}
+{"dir":"c>k","type":1,"json":{"v":1,"op":"byTty","id":2,"tty":"/dev/ttys004"}}
+{"dir":"k>c","type":1,"json":{"v":1,"re":2,"ok":true,"code":null,"text":"","sessionId":"11111111-2222-4333-8444-555555555555","tty":"/dev/ttys004","pid":101,"startedAt":"2026-11-17T10:00:00Z","state":"running"}}
+{"dir":"c>k","type":1,"json":{"v":1,"op":"reveal","id":3,"sessionId":"11111111-2222-4333-8444-555555555555","tty":"/dev/ttys004","pid":101,"startedAt":"2026-11-17T10:00:00Z"}}
+{"dir":"k>c","conn":"driver","type":1,"json":{"v":1,"ev":"reveal","sessionId":"11111111-2222-4333-8444-555555555555","token":"22222222-3333-4444-8555-666666666666"}}
+{"dir":"c>k","conn":"driver","type":1,"json":{"v":1,"op":"shown","id":4,"sessionId":"11111111-2222-4333-8444-555555555555","token":"22222222-3333-4444-8555-666666666666"}}
+{"dir":"k>c","conn":"driver","type":1,"json":{"v":1,"re":4,"ok":true,"code":null,"text":""}}
+{"dir":"k>c","type":1,"json":{"v":1,"re":3,"ok":true,"code":null,"text":"","sessionId":"11111111-2222-4333-8444-555555555555","shown":true}}
