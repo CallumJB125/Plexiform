@@ -1733,7 +1733,7 @@ function getBuddy() {
       isConstrained: () => lowPowerOn,
       captureExcluded: (cwd) => AgentAwareness.excludedForCards(cwd),
       chatFirst: CHAT_PREVIEW,
-      onHubAccountEnded: (who) => { void sessionFollowups.signedOut(who); }, // an explicit sign-out or revoked token drops that account's queued team follow-ups
+      onHubAccountEnded: (who) => { TerminalTeamProjection.invalidate(); void sessionFollowups.signedOut(who); }, // an explicit sign-out or revoked token drops that account's queued team follow-ups
       // The chat-first sidebar's collapsed groups (only read or written with the preview on).
       sidebarGroups: { load: () => loadConfig().ui?.sidebarGroups ?? null, save: (v) => saveConfig({ ui: { ...(loadConfig().ui ?? {}), sidebarGroups: v } }) },
       simpleMode: () => loadConfig().simpleMode === true,
@@ -1790,8 +1790,8 @@ function getBuddy() {
       if (typeof unsubscribe === 'function') onQuit(app, unsubscribe);
     }
     buddyWin.attachBurst?.(() => BurstIpc);
-    if (typeof buddyWin.onAccountChange === 'function') buddyWin.onAccountChange(() => {OverviewMain.invalidate();PresenceOwner.clearAll();ThreadMain?.viewClear();sendToSettings('account-changed');});
-    if(typeof buddyWin.onSetupsIdentityChange==='function')buddyWin.onSetupsIdentityChange(()=>{OverviewMain.invalidate();PresenceOwner.clearAll();ThreadMain?.viewClear();SetupsLocal.invalidate();buddyWin.sendToPage('setups','setups:changed');});
+    if (typeof buddyWin.onAccountChange === 'function') buddyWin.onAccountChange(() => {TerminalTeamProjection.invalidate();OverviewMain.invalidate();PresenceOwner.clearAll();ThreadMain?.viewClear();sendToSettings('account-changed');});
+    if(typeof buddyWin.onSetupsIdentityChange==='function')buddyWin.onSetupsIdentityChange(()=>{TerminalTeamProjection.invalidate();OverviewMain.invalidate();PresenceOwner.clearAll();ThreadMain?.viewClear();SetupsLocal.invalidate();buddyWin.sendToPage('setups','setups:changed');});
     if(typeof buddyWin.onSetupsIdentityChange==='function')buddyWin.onSetupsIdentityChange(()=>syncInteractionHost());
     if(typeof buddyWin.onActiveChange==='function')buddyWin.onActiveChange(()=>syncInteractionHost());
   }
@@ -1902,6 +1902,7 @@ let overviewTeams={host:null,at:0,value:null},overviewTeamHub=null;
 // Team brief + team_* MCP tools (src/team-activity.js), opt-in via teamBrief.
 const TeamActivity=require('./src/team-activity').createTeamActivity({enabled:()=>loadConfig().teamBrief===true,resolve:async(a)=>(devMockReady?(await getBuddy().teamActivityLink?.(a))??null:null),teams:async()=>(devMockReady?(await getBuddy().teamMemoryLinks?.())??[]:[]),fetch:(...a)=>net.fetch(...a),log:m=>console.log(m)}); // privacy-flow: team-brief
 const liveTeamHub=require('./src/team-hub-live').createLiveTeamHub({identity:()=>app.isReady()&&devMockReady?getBuddy().interactionHostIdentity?.()??null:null,fetch:(...a)=>net.fetch(...a)}); // privacy-flow: team-hub-directory
+const TerminalTeamProjection=require('./src/terminal-team-projection').createTerminalTeamProjection({live:liveTeamHub,file:path.join(os.homedir(),'.claude-traffic-light','terminal-team.json')});
 // Private encrypted outbox, separate from remote hub persistence. Native
 // authorization runs off the main process on packaged Macs and cannot hold Quit.
 const followupNativeStorage=require('./buddy-window/secure-storage').createSecureStorage(require('electron').safeStorage);
@@ -1959,8 +1960,8 @@ OverviewMain.register(ipcMain);
 overviewTeamHub?.onChange(()=>OverviewMain.directoryChanged());
 // A subscription reads the current identity immediately. Electron's secure
 // storage is unavailable before ready; do not construct the account vault then.
-app.whenReady().then(()=>{if(!overviewTeamHub)liveTeamHub.onChange(()=>OverviewMain.directoryChanged());});
-onQuit(app,()=>{FollowupPump?.stop();liveTeamHub.close();PresenceLink.stop();OverviewMain.close();sessionFollowups.close();followupStorageProcess?.close();});
+app.whenReady().then(()=>{TerminalTeamProjection.start();if(!overviewTeamHub)liveTeamHub.onChange(()=>OverviewMain.directoryChanged());});
+onQuit(app,()=>{TerminalTeamProjection.close();FollowupPump?.stop();liveTeamHub.close();PresenceLink.stop();OverviewMain.close();sessionFollowups.close();followupStorageProcess?.close();});
 // Owned-session interaction: Plexiform starts its own provider sessions and
 // talks only to those. Existing unmanaged sessions stay observation-only.
 const CodexAppServer=require('./src/codex-app-server');
