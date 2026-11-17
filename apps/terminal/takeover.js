@@ -18,7 +18,7 @@ function commandFileProblem(file, { uid = process.getuid() } = {}) {
 }
 // Downloaded files keep their quarantine flag; those are never run from here.
 function quarantined(file) {
-  return new Promise((resolve) => execFile('/usr/bin/xattr', ['-p', 'com.apple.quarantine', file], { timeout: 2000, env: { PATH: '/usr/bin:/bin' } }, (error) => resolve(!error)));
+  return new Promise((resolve) => execFile('/usr/bin/xattr', ['-p', 'com.apple.quarantine', file], { timeout: 2000, env: { PATH: '/usr/bin:/bin' } }, (error) => resolve(!error))); // privacy-flow: terminal-command-file
 }
 // Plexiform's launcher writes <tmp>/plexiform-terminal-XXXXXX/continue.command.
 function isPlexiformHandoff(file, tmpdirs) {

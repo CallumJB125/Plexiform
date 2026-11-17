@@ -62,9 +62,24 @@ async function waitFor(predicate, label, attempts = 50) { for (let i = 0; i < at
   connect(control); await client.call('hello', { minor: 0, app: 'plexiform', version: '0.1.0' }); assert.deepEqual((await client.call('list')).sessions, []);
   await assert.rejects(client.call('attach', { sessionId: created.sessionId, cols: 80, rows: 24 }), /Control peers cannot attach/);
   await assert.rejects(client.call('spawn', { kind: 'shell', argv: ['/bin/sh', '-l'], cwd: dir, env: {}, cols: 80, rows: 24 }), /Takeover control is not enabled/);
+  const exact = await client.call('byTty', { tty: after.tty });
+  assert.equal(exact.sessionId, after.sessionId); assert.equal(exact.pid, after.pid); assert.equal(exact.startedAt, after.startedAt);
+  await assert.rejects(client.call('byTty', { tty: '/dev/ttys-no-such-terminal' }), /No live session/);
+  await assert.rejects(client.call('reveal', { sessionId: exact.sessionId, tty: exact.tty, pid: exact.pid + 1, startedAt: exact.startedAt }), /identity changed/);
+  let request = null, acknowledged = false;
+  const revealEvent = e => { if (e.ev === 'reveal') request = e; };
+  driverClient.on('event', revealEvent);
+  const reveal = client.call('reveal', { sessionId: exact.sessionId, tty: exact.tty, pid: exact.pid, startedAt: exact.startedAt }).then(r => { acknowledged = true; return r; });
+  await waitFor(() => request, 'Driver did not receive correlated reveal.');
+  assert.equal(acknowledged, false, 'A queued reveal must not be reported as shown.');
+  await assert.rejects(driverClient.call('shown', { sessionId: exact.sessionId, token: 'wrong-token' }), /no longer current/);
+  await driverClient.call('shown', { sessionId: exact.sessionId, token: request.token });
+  const shown = await reveal; assert.equal(shown.sessionId, exact.sessionId); assert.equal(shown.shown, true);
+  await assert.rejects(driverClient.call('shown', { sessionId: exact.sessionId, token: request.token }), /no longer current/);
+  driverClient.off('event', revealEvent);
   client.close(); proxy.kill(); client = driverClient; proxy = driverProxy;
   await client.call('signal', { sessionId: created.sessionId, signal: 'HUP' });
-  console.log(JSON.stringify({ development: true, nativePeerAuthentication: true, unrelatedPeerRefused: true, realPTY: true, exactReceipt: true, cleanEnvironment: true, singleQueryReply: true, fullScreenEditorPersists: true, pidPersists: true, screenRestores: true, reattachInput: true, arbitrarySpawnRefused: true, controlCannotAttachOrSpawn: true, liveUserSessionsTouched: false }, null, 2));
+  console.log(JSON.stringify({ development: true, nativePeerAuthentication: true, unrelatedPeerRefused: true, realPTY: true, exactReceipt: true, cleanEnvironment: true, singleQueryReply: true, fullScreenEditorPersists: true, pidPersists: true, screenRestores: true, reattachInput: true, arbitrarySpawnRefused: true, controlCannotAttachOrSpawn: true, exactTtyAndPidPins: true, revealWaitsForDriverReceipt: true, replayedShownRefused: true, liveUserSessionsTouched: false }, null, 2));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   client?.close(); proxy?.kill(); keeperProcess?.kill('SIGTERM'); await delay(150); fs.rmSync(dir, { recursive: true, force: true });
 });

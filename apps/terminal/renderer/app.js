@@ -92,7 +92,7 @@
       list.push({
         key: `k:${session.sessionId}`, type: 'tab', session, row, status,
         tool: row?.tool || KIND[session.kind] || clean(session.kind) || 'Session', provider: row?.provider || session.kind,
-        project: leaf(session.cwd), branch: row?.branch || session.branch || null,
+        project: row?.project || leaf(session.cwd), branch: row?.branch || session.branch || null,
         doing, waitingOn: row?.waitingOn || null,
         elapsed: row ? (row.bucket === 'working' ? row.working_ms ?? row.since_ms : row.since_ms) : startedMs,
         quietFor: row ? row.since_ms : running(session) ? 0 : startedMs,
@@ -196,10 +196,18 @@
     for (const command of [0, 1, 2, 4, 8, 10, 11, 12, 52]) term.parser.registerOscHandler(command, () => true);
     term.options.linkHandler = { activate() {}, hover() {}, leave() {} };
     term.open($('terminal'));
-    term.onData(data => {
+    const receiving = term;
+    let clipboardText = null;
+    receiving.element.addEventListener('paste', event => {
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (receiving !== term || !event.clipboardData || !activeId || !terminalShown() || !document.hasFocus() || !running(sessionById(activeId))) return;
+      clipboardText = event.clipboardData.getData('text/plain');
+      try { receiving.paste(clipboardText); } finally { clipboardText = null; }
+    }, true);
+    receiving.onData(data => {
       // Focus-report mode may be present in a replay. It never grants input.
-      if (data === '\u001b[I' || data === '\u001b[O' || !activeId || !terminalShown() || !document.hasFocus() || !running(sessionById(activeId))) return;
-      void api.write({ sessionId: activeId, data }).then(checked).catch(error => notice(error.message));
+      if (receiving !== term || data === '\u001b[I' || data === '\u001b[O' || !activeId || !terminalShown() || !document.hasFocus() || !running(sessionById(activeId))) return;
+      void api.write(clipboardText === null ? { sessionId: activeId, data, inputType: 'terminal' } : { sessionId: activeId, data, inputType: 'paste', pasteText: clipboardText }).then(checked).catch(error => notice(error.message));
     });
     scheduleFit();
   }
@@ -231,7 +239,7 @@
   function connectionText() {
     const session = sessionById(activeId);
     if (!session) return;
-    connection = snapshot.connected === false ? 'Keeper offline · output may be stale' : running(session) ? 'Attached' : 'Exited · output retained';
+    connection = snapshot.connected === false ? 'Keeper offline · output may be stale' : running(session) ? (session.keeperBuild === 1 ? 'Attached · previous keeper · session preserved' : 'Attached') : 'Exited · output retained';
     renderStatusline();
   }
 
@@ -602,7 +610,7 @@
     const ind = $('session-ind'); ind.dataset.s = item.status; ind.setAttribute('aria-label', STATUS[item.status].label); ind.setAttribute('role', 'img');
     $('session-project').textContent = item.project;
     $('session-ext').hidden = item.type !== 'external';
-    $('session-sub').textContent = clean([item.tool, row.model, item.type === 'tab' ? clean(item.session.cwd) : row.hostApp ? `in ${row.hostApp}` : null].filter(Boolean).join(' · '));
+    $('session-sub').textContent = clean([item.tool, row.model, item.type === 'tab' ? `Started in ${clean(item.session.cwd)}` : row.hostApp ? `in ${row.hostApp}` : null].filter(Boolean).join(' · '));
     const chips = [];
     if (item.branch) chips.push(el('span', 'chip mono', item.branch));
     const changes = row.changes || item.session?.changes;
@@ -764,9 +772,9 @@
   let paletteIndex = 0, paletteEntries = [], lastFocus = null;
   const COMMANDS = [
     { label: 'Overview', hint: '⌘0', run: () => show({ name: 'overview' }) },
-    { label: 'New shell…', hint: '⌘T', run: () => spawn('shell') },
-    { label: 'New Claude session…', run: () => spawn('claude') },
-    { label: 'New Codex session…', run: () => spawn('codex') },
+    { label: 'New shell…', hint: '⌘T', run: () => startTab('shell') },
+    { label: 'New Claude session…', run: () => startTab('claude') },
+    { label: 'New Codex session…', run: () => startTab('codex') },
   ];
   function renderPalette() {
     const query = $('palette-input').value.trim().toLowerCase();
@@ -828,7 +836,7 @@
   $('palette').addEventListener('mousedown', event => { if (event.target === $('palette')) closePalette(); });
 
   // ---- Actions -----------------------------------------------------------
-  async function spawn(kind) {
+  async function startTab(kind) {
     if (spawning) return;
     spawning = true;
     document.querySelectorAll('[data-spawn]').forEach(item => { item.disabled = true; });
@@ -845,7 +853,7 @@
     } catch (error) { notice(error.message); }
     finally { spawning = false; document.querySelectorAll('[data-spawn]').forEach(item => { item.disabled = false; }); }
   }
-  for (const button of document.querySelectorAll('[data-spawn]')) button.addEventListener('click', () => { void spawn(button.dataset.spawn); });
+  for (const button of document.querySelectorAll('[data-spawn]')) button.addEventListener('click', () => { void startTab(button.dataset.spawn); });
   for (const button of document.querySelectorAll('[data-range]')) button.addEventListener('click', () => { range = Number(button.dataset.range); render(); });
   $('detach').addEventListener('click', async () => {
     const id = activeId;
@@ -887,7 +895,7 @@
     if (event.key === 'Escape' && view.name === 'session' && !terminalShown()) { show({ name: 'overview' }); return; }
     if (!event.metaKey || event.altKey || event.ctrlKey) return;
     const key = event.key.toLowerCase(), stop = () => { event.preventDefault(); event.stopPropagation(); };
-    if (key === 't' && !event.shiftKey) { stop(); void spawn('shell'); }
+    if (key === 't' && !event.shiftKey) { stop(); void startTab('shell'); }
     else if (key === 'p' && !event.shiftKey) { stop(); if ($('palette').hidden) openPalette(); else closePalette(); }
     else if (key === 'j' && !event.shiftKey) { stop(); nextNeeds(); }
     else if (key === '0') { stop(); show({ name: 'overview' }); }
@@ -908,7 +916,17 @@
   let receivedLiveState = false;
   api.onState(state => { receivedLiveState = true; update(state); });
   api.onNotice(notice);
-  api.onOpen?.(event => { if (typeof event?.sessionId === 'string') { knownIds?.add(event.sessionId); void openTab(event.sessionId); } });
+  api.onOpen?.(event => {
+    if (typeof event?.sessionId !== 'string') return;
+    knownIds?.add(event.sessionId);
+    void (async () => {
+      await openTab(event.sessionId);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (event.token && terminalShown() && activeId === event.sessionId && document.hasFocus() && !document.hidden && !$('terminal-view').hidden && !$('terminal').hidden) {
+        checked(await api.focusShown({ sessionId: event.sessionId, token: event.token }));
+      }
+    })().catch(error => notice(error.message));
+  });
   api.onData(event => {
     if (!term || event?.sessionId !== activeId) return;
     if (event.reset) term.reset();

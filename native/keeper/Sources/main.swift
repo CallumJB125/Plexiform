@@ -8,7 +8,7 @@ let development = true
 #else
 let development = false
 #endif
-let build = 1
+let build = 2
 let team = Bundle.main.object(forInfoDictionaryKey: "PlexiformTeamID") as? String ?? ""
 var sessionHome = NSHomeDirectory()
 let maxFrame = 65536, maxRing = 1024 * 1024
@@ -141,11 +141,17 @@ final class Session: TerminalDelegate {
     }
 }
 var peers: [Int32: Peer] = [:], sessions: [String: Session] = [:], publishedRows: [[String: Any]] = []
+struct PendingReveal { let control: Int32; let request: Int; let driver: Int32; let sessionId: String; let pid: Int32; let tty: String; let startedAt: String }
+var reveals: [String: PendingReveal] = [:]
 var nextChannel: UInt32 = 0, refusedPeers = 0, lastActivity = Date(), spawnTimes: [Date] = []
 func broadcast(_ value: [String: Any]) { for p in Array(peers.values) where p.hello && p.role == "driver" { p.send(value) } }
 func closePeer(_ fd: Int32) {
     guard let p = peers.removeValue(forKey: fd) else { return }
     p.readSource?.cancel(); p.writeSource?.cancel(); Darwin.close(fd)
+    for (token, pending) in Array(reveals) where pending.control == fd || pending.driver == fd {
+        reveals.removeValue(forKey: token)
+        if pending.control != fd { peers[pending.control]?.fail(pending.request, "TERMINAL_DIDNT_START", "Terminal disconnected before showing the selected tab.") }
+    }
     for s in sessions.values where s.owner == fd { s.owner = nil; s.channel = 0 }
     lastActivity = Date()
 }
@@ -180,11 +186,37 @@ func message(_ p: Peer, _ m: [String: Any]) {
     guard m["v"] as? Int == 1, let id = m["id"] as? Int, id > 0, let op = m["op"] as? String else { closePeer(p.fd); return }
     if !p.hello {
         guard op == "hello", m["app"] as? String == (p.role == "driver" ? "terminal" : "plexiform"), m["minor"] as? Int == 0 else { closePeer(p.fd); return }
-        p.hello = true; p.reply(id, ["welcome": ["minor": 0, "keeper": ["version": "0.1.0", "build": build], "role": p.role, "caps": ["native-tabs", "bounded-screen", "development-preview"]]]); return
+        p.hello = true; p.reply(id, ["welcome": ["minor": 0, "keeper": ["version": "0.1.0", "build": build], "role": p.role, "caps": ["native-tabs", "bounded-screen", "development-preview", "focus-receipt-v1"]]]); return
     }
     switch op {
     case "status": p.reply(id, ["status": ["keeper": ["version": "0.1.0", "build": build], "protocol": ["major": 1, "minor": 0], "sessions": sessions.count, "drivers": peers.values.filter { $0.role == "driver" }.count, "refusedPeers": refusedPeers, "restarts": ["lastHour": 0, "total": 0]]])
     case "list": p.reply(id, ["sessions": p.role == "driver" ? sessions.values.map { $0.metadata() }.sorted { ($0["startedAt"] as! String) < ($1["startedAt"] as! String) } : []])
+    case "byTty":
+        guard let tty = safeString(m["tty"], 64), tty.hasPrefix("/dev/tty") else { p.fail(id, "VALIDATION", "An exact terminal device is required."); return }
+        let matches = sessions.values.filter { $0.tty == tty && $0.state == "running" }
+        guard matches.count == 1, let s = matches.first else { p.fail(id, "NOT_FOUND", "No live session owns that terminal."); return }
+        p.reply(id, ["sessionId": s.id, "tty": s.tty, "pid": s.pid, "startedAt": s.startedAt, "state": s.state])
+    case "reveal":
+        guard p.role == "control" else { p.fail(id, "ROLE", "Only Plexiform may request a tab reveal."); return }
+        guard let key = safeString(m["sessionId"], 64), let s = sessions[key], s.state == "running",
+              m["tty"] as? String == s.tty, m["pid"] as? Int == Int(s.pid), m["startedAt"] as? String == s.startedAt else { p.fail(id, "NOT_FOUND", "The selected terminal identity changed."); return }
+        guard reveals.count < 3, !reveals.values.contains(where: { $0.sessionId == key }) else { p.fail(id, "LIMIT", "A tab reveal is already pending."); return }
+        let driver = s.owner.flatMap { peers[$0] }.flatMap { $0.role == "driver" && $0.hello ? $0 : nil } ?? peers.values.first { $0.role == "driver" && $0.hello }
+        guard let driver else { p.fail(id, "TERMINAL_DIDNT_START", "Open Plexiform Terminal to show the selected tab."); return }
+        let token = UUID().uuidString.lowercased()
+        reveals[token] = PendingReveal(control: p.fd, request: id, driver: driver.fd, sessionId: key, pid: s.pid, tty: s.tty, startedAt: s.startedAt)
+        driver.send(["v": 1, "ev": "reveal", "sessionId": key, "token": token])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            if let pending = reveals.removeValue(forKey: token) { peers[pending.control]?.fail(pending.request, "TERMINAL_DIDNT_START", "Terminal did not confirm the selected visible tab.") }
+        }
+    case "shown":
+        guard p.role == "driver" else { p.fail(id, "ROLE", "Only the Terminal driver can confirm its shown tab."); return }
+        guard let token = safeString(m["token"], 64), let pending = reveals[token], pending.driver == p.fd,
+              m["sessionId"] as? String == pending.sessionId, let s = sessions[pending.sessionId], s.owner == p.fd,
+              s.state == "running", s.pid == pending.pid, s.tty == pending.tty, s.startedAt == pending.startedAt,
+              p.channels.values.contains(pending.sessionId) else { p.fail(id, "NOT_FOUND", "That reveal or attached terminal is no longer current."); return }
+        reveals.removeValue(forKey: token); p.reply(id)
+        peers[pending.control]?.reply(pending.request, ["sessionId": s.id, "shown": true])
     case "spawn": spawn(p, m, id)
     case "attach":
         guard p.role == "driver" else { p.fail(id, "ROLE", "Control peers cannot attach."); return }
@@ -238,7 +270,7 @@ if let i = args.firstIndex(of: "--test-home"), i+1 < args.count {
     sessionHome = home
 }
 let defaultFolder = NSHomeDirectory() + "/Library/Application Support/Plexiform/Keeper/sockets"
-var socketPath = defaultFolder + "/k1-b1.sock"
+var socketPath = defaultFolder + "/k1-b\(build).sock"
 if let i = args.firstIndex(of: "--socket"), i+1 < args.count {
     guard development else { exit(64) }; socketPath = args[i+1]
 }

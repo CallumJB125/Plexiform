@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('terminal', Object.freeze({
   detach: sessionId => invoke('detach', { sessionId }),
   stop: sessionId => invoke('stop', { sessionId }),
   reconnect: () => invoke('reconnect'),
+  focusShown: value => invoke('focus-shown', value),
   onData: callback => subscribe('data', callback),
   onState: callback => subscribe('state', callback),
   onNotice: callback => subscribe('notice', callback),

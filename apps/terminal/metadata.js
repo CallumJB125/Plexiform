@@ -156,6 +156,8 @@ function readMetadata(directory, now = Date.now(), { isAlive = alive } = {}) {
         // Main-process only: non-enumerable, so neither IPC nor JSON carries them.
         Object.defineProperty(row, 'cwd', { value: typeof data.cwd === 'string' && path.isAbsolute(data.cwd) ? data.cwd : null, enumerable: false });
         Object.defineProperty(row, 'pid', { value: Number.isSafeInteger(pid) && pid > 1 ? pid : null, enumerable: false });
+        Object.defineProperty(row, 'remote', { value: data.remote === true || Boolean(data.device) || (typeof data.sessionId === 'string' && data.sessionId.startsWith('remote:')), enumerable: false });
+        Object.defineProperty(row, 'device', { value: Boolean(data.device), enumerable: false });
         // The roster's key for this session (provider|session id); used only to join, never sent.
         Object.defineProperty(row, 'key', { value: typeof data.sessionId === 'string' && /^[\w.:-]{1,128}$/.test(data.sessionId) ? `${provider === 'other' ? text(data.source, 16) : provider}|${data.sessionId}` : null, enumerable: false });
         rows.push(row);

@@ -9,13 +9,19 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
   const { execFile } = require('node:child_process');
   const manifest = require('./manifest.json');
   const { KeeperClient } = require('./keeper-client');
+  const { inputNeedsReview, waitForPasteFocus } = require('./input');
+  const { associateTabs } = require('./tab-association');
   const { readMetadata, readSpend, readCi, readRoster, readBus, readCards, gitInfo, trackTimeline, trackAgents } = require('./metadata');
   const takeover = require('./takeover');
   const native = require('./native/keeper-socket/keeper-socket.node');
   let window, client, sessions = [], rows = [], active = null, channel = null, selectedEpoch = 0, attaching = null;
   let polling = null, refreshQueued = false, quitting = false, finishStartup;
+  let ignoreInputUntil = 0, pasteReviewActive = false;
+  const focusRequests = new Map(), legacyClients = new Map(), sessionClients = new Map();
+  let attachedClient = null;
   let observed = [], totals = { spendToday: null, unpricedTurns: 0, day: null }, bus = null, handoffs = [], notes = [], lastSent = '';
   const history = new Map(), gitCache = new Map(), agentStarts = new Map();
+  let tabAssociations = new Map();
   const startup = new Promise(resolve => { finishStartup = resolve; });
   app.setName(manifest.development ? 'Plexiform Terminal Development Preview' : 'Plexiform Terminal');
   const labArg = process.argv.find((x) => x.startsWith('--lab-state-root='));
@@ -32,7 +38,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
   if (!app.requestSingleInstanceLock()) app.quit();
   else {
     const html = path.join(__dirname, 'renderer/index.html');
-    const snapshot = () => ({ sessions, rows, totals, bus, handoffs, notes, development: manifest.development, connected: Boolean(client && !client.socket.destroyed) });
+    const snapshot = () => ({ sessions, rows, totals, bus, handoffs, notes, development: manifest.development, connected: Boolean((client && !client.socket.destroyed) || [...legacyClients.values()].some(c => !c.socket.destroyed)) });
     const dataDir = () => labArg ? path.join(app.getPath('userData'), 'fixture-data') : path.join(os.homedir(), '.claude-traffic-light');
     const metadataDir = () => labArg ? path.join(app.getPath('userData'), 'fixture-metadata') : path.join(os.homedir(), '.claude-traffic-light/sessions');
     // Plexiform's own app data (card records, the Tasks helper's trace copy).
@@ -57,10 +63,9 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
       // each rotates to .1 at 5 MB, and the recent hand-offs may sit in either.
       const traces = labArg ? [path.join(dataDir(), 'bus-trace.jsonl')] : [path.join(dataDir(), 'bus-trace.jsonl'), path.join(plexiformDir(), 'tasks/bus-trace.jsonl')];
       ({ handoffs, notes } = readBus(traces.flatMap((file) => [`${file}.1`, file])));
-      const byPid = new Map(sessions.filter((s) => Number.isSafeInteger(s.pid) && s.pid > 1).map((s) => [s.pid, s.sessionId]));
       for (const row of observed) {
         const info = git(row.cwd);
-        row.tabId = row.pid && byPid.has(row.pid) ? byPid.get(row.pid) : null;
+        row.tabId = tabAssociations.get(row.id) ?? null;
         row.branch = info?.branch ?? null; row.changes = info ? { count: info.changed, files: info.files } : null;
         row.ci = row.branch && ci.get(row.branch) ? { ...ci.get(row.branch), ago_ms: Date.now() - ci.get(row.branch).at } : null;
         const usd = row.cwd ? spend.byCwd.get(row.cwd) : undefined;
@@ -90,8 +95,22 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
           refreshQueued = false;
           try {
             // Observed agents stay visible even when the keeper is unavailable.
-            if (client && !client.socket.destroyed) { try { sessions = (await client.call('list')).sessions || []; } catch (e) { notice(e.message); } } else sessions = sessions.map((s) => ({ ...s, state: s.state === 'running' ? 'unknown' : s.state }));
-            observed = readMetadata(metadataDir()); trackTimeline(history, observed); trackAgents(agentStarts, observed); publish();
+            const next = [], owners = new Map(), collisions = new Set();
+            for (const [build, owner] of [[manifest.keeperBuild, client], ...legacyClients]) {
+              let listed;
+              if (owner && !owner.socket.destroyed) { try { listed = (await owner.call('list')).sessions || []; } catch (e) { notice(e.message); } }
+              listed ??= sessions.filter(s => s.keeperBuild === build).map(s => ({ ...s, state: s.state === 'running' ? 'unknown' : s.state }));
+              for (const session of listed) {
+                if (owners.has(session.sessionId)) { collisions.add(session.sessionId); continue; }
+                next.push({ ...session, keeperBuild: build }); owners.set(session.sessionId, owner);
+              }
+            }
+            sessionClients.clear(); for (const [id, owner] of owners) if (!collisions.has(id)) sessionClients.set(id, owner);
+            sessions = next.filter(s => !collisions.has(s.sessionId));
+            const nextObserved = readMetadata(metadataDir());
+            const nextAssociations = await associateTabs(nextObserved, sessions);
+            observed = nextObserved; tabAssociations = nextAssociations;
+            trackTimeline(history, observed); trackAgents(agentStarts, observed); publish();
             const needs = rows.filter((r) => r.bucket === 'needs').length;
             app.dock?.setBadge(needs ? String(needs) : '');
           } catch (e) { notice(e.message); }
@@ -101,9 +120,13 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
     }
     async function select(id) {
       if (typeof id !== 'string' || !sessions.some((s) => s.sessionId === id)) throw Error('That terminal is no longer available.');
-      const epoch = ++selectedEpoch; active = id; channel = null;
-      const result = await client.call('attach', { sessionId: id, cols: 100, rows: 30 });
-      if (epoch !== selectedEpoch) { await client.call('detach', { channel: result.channel }); return { error: 'Selection changed.' }; }
+      const owner = sessionClients.get(id);
+      if (!owner || owner.socket.destroyed) throw Error('The keeper for that terminal is unavailable; its session was left untouched.');
+      const previous = attachedClient, previousChannel = channel;
+      const epoch = ++selectedEpoch; active = id; channel = null; attachedClient = owner;
+      if (previous && previous !== owner && previousChannel && !previous.socket.destroyed) await previous.call('detach', { channel: previousChannel });
+      const result = await owner.call('attach', { sessionId: id, cols: 100, rows: 30 });
+      if (epoch !== selectedEpoch) { await owner.call('detach', { channel: result.channel }); return { error: 'Selection changed.' }; }
       channel = result.channel; return { ok: true };
     }
     function executable(kind) {
@@ -157,7 +180,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
       send('open', { sessionId: session.sessionId });
       for (let i = 0; i < 40 && (active !== session.sessionId || !channel); i++) await new Promise((r) => setTimeout(r, 100));
       if (active !== session.sessionId || !channel) await select(session.sessionId);
-      if (!client.write(channel, takeover.runLine(file))) throw Error('The script could not be started in its tab.');
+      if (!attachedClient?.write(channel, takeover.runLine(file))) throw Error('The script could not be started in its tab.');
     }
     function startDrain() {
       let running = false;
@@ -172,29 +195,46 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
       if (attaching) await attaching.catch(() => {});
       const work = select(id); attaching = work; try { return await work; } finally { if (attaching === work) attaching = null; }
     });
-    handle('write', true, async (value) => {
+    handle('focus-shown', true, async (value) => {
+      const pending = focusRequests.get(value?.token);
+      if (!pending || pending.sessionId !== value?.sessionId || active !== pending.sessionId || !channel || client?.socket.destroyed) throw Error('The requested terminal is no longer selected.');
+      focusRequests.delete(value.token);
+      return client.call('shown', { sessionId: pending.sessionId, token: value.token });
+    });
+    handle('write', true, async (value, event) => {
+      if (Date.now() < ignoreInputUntil) return { error: 'Terminal just switched focus; input is held briefly.' };
       if (value?.sessionId !== active || !channel || typeof value.data !== 'string' || Buffer.byteLength(value.data) > 60000) throw Error('Only the focused terminal can receive input.');
-      const id = active, ch = channel, epoch = selectedEpoch;
-      // Ordinary Enter/Ctrl-C/escape keys stay immediate. A paste containing
-      // multiple lines or control sequences is reviewed before being delivered.
-      if (value.data.length > 2 && /[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value.data) && !/^\x1b\[[0-9;]*[~A-Za-z]$/.test(value.data)) {
-        const r = await dialog.showMessageBox(window, { type: 'question', buttons: ['Cancel', 'Paste into this terminal'], defaultId: 0, cancelId: 0, message: 'Paste this into the selected terminal?', detail: 'It contains multiple lines or control characters and could run commands. Review the clipboard before continuing.' });
-        if (r.response !== 1) return { cancelled: true };
-        if (id !== active || ch !== channel || epoch !== selectedEpoch || !window.isFocused()) throw Error('Terminal selection changed; paste was cancelled.');
-      }
-      return { ok: client.write(ch, value.data) };
+      const id = active, ch = channel, epoch = selectedEpoch, owner = attachedClient;
+      const current = () => {
+        if (id !== active || ch !== channel || epoch !== selectedEpoch || owner !== attachedClient || !owner || owner.socket.destroyed || Date.now() < ignoreInputUntil || !window || window.isDestroyed() || !window.isVisible() || !sessions.some(s => s.sessionId === id && s.state === 'running')) return false;
+        try { assertDocument(event); return true; } catch { return false; }
+      };
+      const review = inputNeedsReview(value);
+      // A clipboard review owns this input boundary until it finishes. Events
+      // already queued before the native sheet cannot enqueue more sheets.
+      if (pasteReviewActive) return { cancelled: true };
+      if (review) pasteReviewActive = true;
+      try {
+        if (review) {
+          const r = await dialog.showMessageBox(window, { type: 'question', buttons: ['Cancel', 'Paste into this terminal'], defaultId: 0, cancelId: 0, message: 'Paste this into the selected terminal?', detail: 'It contains multiple lines or control characters and could run commands. Review the clipboard before continuing.' });
+          if (r.response !== 1) return { cancelled: true };
+          if (!await waitForPasteFocus({ isCurrent: current, isFocused: () => window.isFocused() })) throw Error('Terminal selection or focus changed; paste was cancelled.');
+        }
+        if (!current() || !window.isFocused()) throw Error('Terminal selection or focus changed; paste was cancelled.');
+        return { ok: owner.write(ch, value.data) === true };
+      } finally { if (review) pasteReviewActive = false; }
     });
     handle('resize', false, async (v) => {
       if (v?.sessionId !== active || !channel || !Number.isInteger(v.cols) || !Number.isInteger(v.rows) || v.cols < 1 || v.cols > 400 || v.rows < 1 || v.rows > 200) return { error: 'Invalid terminal size.' };
-      return client.call('resize', { channel, cols: v.cols, rows: v.rows });
+      return attachedClient.call('resize', { channel, cols: v.cols, rows: v.rows });
     });
-    handle('detach', false, async (v) => { if (v?.sessionId === active && channel) { await client.call('detach', { channel }); channel = null; active = null; ++selectedEpoch; } return { ok: true }; });
+    handle('detach', false, async (v) => { if (v?.sessionId === active && channel) { await attachedClient.call('detach', { channel }); channel = null; active = null; attachedClient = null; ++selectedEpoch; } return { ok: true }; });
     handle('stop', true, async (v) => {
       if (v?.sessionId !== active || !sessions.some((s) => s.sessionId === v.sessionId)) throw Error('Select the terminal you want to end.');
       const target = sessions.find(s => s.sessionId === v.sessionId), epoch = selectedEpoch;
       const r = await dialog.showMessageBox(window, { type: 'warning', buttons: ['Keep running', 'End this terminal'], defaultId: 0, cancelId: 0, message: 'End this terminal session?', detail: `${target.kind} in ${target.cwd} will receive a hang-up signal. Closing the window normally keeps terminals running.` });
       if (r.response !== 1 || !window.isFocused() || active !== target.sessionId || selectedEpoch !== epoch) return { cancelled: true };
-      await client.call('signal', { sessionId: v.sessionId, signal: 'HUP' }); await refresh(); return { ok: true };
+      await sessionClients.get(v.sessionId).call('signal', { sessionId: v.sessionId, signal: 'HUP' }); await refresh(); return { ok: true };
     });
     // Hook files, the roster, the trace and the card records change on disk; a
     // watcher on each folder refreshes within WATCH_DEBOUNCE_MS of a burst (and at
@@ -235,33 +275,57 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
       fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
       const st = fs.lstatSync(socketDir); if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid() || (st.mode & 0o077)) throw Error('Keeper socket folder is not private.');
       // Lab tests get a dedicated socket and never see user terminals.
-      const socketPath = path.join(socketDir, labArg ? `lab-${require('node:crypto').createHash('sha256').update(app.getPath('userData')).digest('hex').slice(0, 10)}.sock` : 'k1-b1.sock');
-      const connect = () => KeeperClient.connect({ socketPath, native, development: manifest.development, team: manifest.team, minimum: 1 });
+      const socketPath = path.join(socketDir, labArg ? `lab-${require('node:crypto').createHash('sha256').update(app.getPath('userData')).digest('hex').slice(0, 10)}.sock` : `k1-b${manifest.keeperBuild}.sock`);
+      const connect = () => KeeperClient.connect({ socketPath, native, development: manifest.development, team: manifest.team, minimum: manifest.keeperBuild });
       try { client = await connect(); } catch (e) {
         if (e.code !== 'KEEPER_DOWN') throw e;
         const embedded = path.join(process.resourcesPath, 'keeper/Plexiform Session Keeper.app');
-        const target = path.join(app.getPath('userData'), 'Keeper/1/Plexiform Session Keeper.app');
+        const target = path.join(app.getPath('userData'), `Keeper/${manifest.keeperBuild}/Plexiform Session Keeper.app`);
         fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
         if (!fs.existsSync(target)) fs.cpSync(embedded, target, { recursive: true, errorOnExist: true, force: false });
         // Signature is checked by the audit-token addon before any data/control
         // is sent. No remote command or environment enters this launch.
-        await new Promise((resolve, reject) => execFile('/usr/bin/open', ['-g', '-j', target, '--args', '--socket', socketPath, ...(labArg ? ['--test-home', app.getPath('userData')] : [])], { timeout: 10000 }, (e) => e ? reject(e) : resolve())); // privacy-flow: terminal-keeper-local
+        await new Promise((resolve, reject) => execFile('/usr/bin/open', ['-n', '-g', '-j', target, '--args', '--socket', socketPath, ...(labArg ? ['--test-home', app.getPath('userData')] : [])], { timeout: 10000 }, (e) => e ? reject(e) : resolve())); // privacy-flow: terminal-keeper-local
         for (let tries = 0; tries < 30; tries++) {
           await new Promise((r) => setTimeout(r, 100));
           try { client = await connect(); break; } catch (err) { if (err.code !== 'KEEPER_DOWN') throw err; }
         }
         if (!client) throw Error('Session Keeper did not start. Existing sessions were left alone.');
       }
-      client.on('reply', (e) => { if (e.op === 'attach' && e.fields.sessionId === active) channel = e.result.channel; });
-      client.on('data', (e) => {
-        if (e.channel === channel && active) send('data', { sessionId: active, data: e.data.toString('base64') });
-      });
-      client.on('event', (e) => { if (e.ev === 'session.added' || e.ev === 'session.exited') refresh(); });
-      const current = client; client.on('notice', notice); client.on('closed', () => { if (client !== current) return; channel = null; lastSent = ''; send('state', snapshot()); notice('Session Keeper disconnected. Choose Reconnect in the sidebar; tabs were not retried.'); });
+      wireClient(client);
+      // Existing older keepers are connected in place, never replaced/restarted.
+      // Their PTYs retain their original owner and input/data route.
+      if (!labArg && manifest.keeperBuild > 1 && !legacyClients.has(1)) {
+        const older = path.join(socketDir, 'k1-b1.sock');
+        if (fs.existsSync(older)) {
+          try { const previous = await KeeperClient.connect({ socketPath: older, native, development: manifest.development, team: manifest.team, minimum: 1 }); legacyClients.set(1, previous); wireClient(previous); }
+          catch { notice('A previous keeper could not be reconnected. Its sessions were left running and were not replaced.'); }
+        }
+      }
       await refresh();
     }
+    function wireClient(target) {
+      target.on('reply', (e) => { if (target === attachedClient && e.op === 'attach' && e.fields.sessionId === active) channel = e.result.channel; });
+      target.on('data', (e) => {
+        if (target === attachedClient && e.channel === channel && active) send('data', { sessionId: active, data: e.data.toString('base64') });
+      });
+      target.on('event', (e) => {
+        if (e.ev === 'session.added' || e.ev === 'session.exited') refresh();
+        if (target === client && e.ev === 'reveal' && typeof e.sessionId === 'string' && typeof e.token === 'string') {
+          void (async () => {
+            await refresh();
+            if (!sessions.some(s => s.sessionId === e.sessionId && s.state === 'running')) return;
+            focusRequests.set(e.token, { sessionId: e.sessionId });
+            setTimeout(() => focusRequests.delete(e.token), 4500).unref();
+            ignoreInputUntil = Date.now() + 500;
+            window.show(); window.focus(); send('open', { sessionId: e.sessionId, token: e.token });
+          })().catch(error => notice(error.message));
+        }
+      });
+      target.on('notice', notice); target.on('closed', () => { if (attachedClient === target) channel = null; lastSent = ''; send('state', snapshot()); notice('Session Keeper disconnected. Choose Reconnect in the sidebar; tabs were not retried.'); });
+    }
     app.on('second-instance', () => { window?.show(); window?.focus(); });
-    app.on('before-quit', () => { quitting = true; client?.close(); });
+    app.on('before-quit', () => { quitting = true; client?.close(); for (const previous of legacyClients.values()) previous.close(); });
     app.on('window-all-closed', () => app.quit());
     app.whenReady().then(async () => {
       // No View menu: ⌘0–9, ⌘J, ⌘P and ⌘T belong to the window, and reload/zoom are not offered.
@@ -274,7 +338,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
       window.webContents.session.setPermissionCheckHandler(() => false);
       // Requests stay inside packaged local assets; telemetry never leaves this Mac.
       window.webContents.session.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith('file://') && !details.url.startsWith('devtools://') }));
-      window.webContents.on('render-process-gone', () => { active = null; channel = null; ++selectedEpoch; client?.close(); });
+      window.webContents.on('render-process-gone', () => { active = null; channel = null; ++selectedEpoch; client?.close(); for (const previous of legacyClients.values()) previous.close(); });
       await window.loadFile(html); window.show();
       try { await connect(); } catch (e) { finishStartup(); notice(e.message); send('state', snapshot()); await dialog.showMessageBox(window, { type: 'error', message: 'Plexiform Terminal could not connect', detail: e.message }); } finally { finishStartup(); }
       watchData();
@@ -324,6 +388,44 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
           await wait(350);
           try { await client?.call('shutdown'); } catch {}
           app.quit();
+        }
+      }
+      if (manifest.development && labArg && process.argv.includes('--lab-paste-smoke')) {
+        const lab = app.getPath('userData'), wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        let fixtureId, output = '', timer;
+        const record = data => fs.writeFileSync(path.join(lab, 'paste-smoke.json'), JSON.stringify(data, null, 2), { mode: 0o600 });
+        const collect = e => { output = (output + e.data.toString('utf8')).slice(-65536); };
+        try {
+          if (!client) throw Error('Paste smoke has no authenticated keeper.');
+          client.on('data', collect);
+          fixtureId = (await client.call('spawn', { kind: 'shell', argv: ['/bin/sh', '-l'], cwd: lab, env: {}, origin: { by: 'terminal', taskId: null }, cols: 100, rows: 30, reveal: true })).sessionId;
+          await refresh();
+          for (let i = 0; i < 40 && (active !== fixtureId || !channel); i++) await wait(100);
+          if (active !== fixtureId || !channel) throw Error('Disposable paste tab did not attach.');
+          window.focus();
+          const write = data => window.webContents.executeJavaScript(`window.terminal.write(${JSON.stringify({ sessionId: fixtureId, data })})`);
+          async function prove(payload, marker, phase) {
+            output = '';
+            const code = String.raw`import sys,tty,termios;o=termios.tcgetattr(0);tty.setraw(0);print("\r\n${marker}_READY\r",flush=True);d=sys.stdin.buffer.read(${Buffer.byteLength(payload)});termios.tcsetattr(0,termios.TCSANOW,o);print("\n${marker}_OK\n" if d.hex()=="${Buffer.from(payload).toString('hex')}" else "\n${marker}_BAD\n",flush=True)`;
+            // Fixed reader in this fixture's own shell, entered through renderer IPC.
+            for (const ch of `/usr/bin/python3 -c '${code}'\r`) { const result = await write(ch); if (!result?.ok) throw Error(result?.error || 'Fixture reader input refused.'); }
+            for (let i = 0; i < 50 && !output.includes(`\r\n${marker}_READY\r\n`); i++) await wait(100);
+            if (!output.includes(`\r\n${marker}_READY\r\n`)) throw Error('Fixture reader did not become ready.');
+            record({ phase, singleLine: phase === 'awaiting-multiline-approval' ? true : null, ownTemporaryHome: true });
+            const result = await Promise.race([write(payload), new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Paste review was not completed.')), 600000); })]);
+            clearTimeout(timer);
+            if (!result?.ok) throw Error(result?.error || 'Fixture paste refused.');
+            for (let i = 0; i < 50 && !output.includes(`\r\n${marker}_OK\r\n`); i++) await wait(100);
+            if (!output.includes(`\r\n${marker}_OK\r\n`)) throw Error('Exact paste bytes were not observed by the reader.');
+          }
+          await prove('\x1b[200~plain single-line paste\x1b[201~', 'PF_SINGLE_PASTE', 'single-line');
+          if (!process.argv.includes('--lab-paste-single-only')) await prove('\x1b[200~fixture line one\nfixture line two\x1b[201~', 'PF_MULTI_PASTE', 'awaiting-multiline-approval');
+          record({ ok: true, packaged: app.isPackaged, singleLineBracketedBytesExact: true, multilineNativeReviewBytesExact: !process.argv.includes('--lab-paste-single-only'), ownTemporaryHome: true, liveUserSessionsTouched: false });
+        } catch (e) { record({ ok: false, error: e.message, liveUserSessionsTouched: false }); }
+        finally {
+          clearTimeout(timer); client?.off('data', collect);
+          if (fixtureId) { try { await client.call('signal', { sessionId: fixtureId, signal: 'HUP' }); } catch {} }
+          await wait(350); try { await client?.call('shutdown'); } catch {} app.quit();
         }
       }
       if (manifest.development && labArg && process.argv.includes('--lab-smoke')) {

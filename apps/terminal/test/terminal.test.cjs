@@ -121,7 +121,7 @@ test('packaged app declares take-over and .command handling without claiming the
   assert.equal(config.mac.extendInfo.PlexiformTakeover, true);
   assert.deepEqual(config.fileAssociations.map((a) => [a.ext, a.rank]), [['command', 'Alternate']]);
   assert(config.files.includes('takeover.js'));
-  assert.equal(require('../package.json').version, '0.3.1');
+  assert.equal(require('../package.json').version, '0.3.4');
   const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
   assert.doesNotMatch(main, /showOpenDialog/, 'new tabs open without a folder picker');
 });
@@ -367,4 +367,12 @@ test('main watches its sources with a debounce, keeps a slow poll, and skips unc
   assert.doesNotMatch(main, /setInterval\(refresh, 3000\)/);
   assert.match(main, /if \(json === lastSent\) return;/);
   assert.match(main, /work-capture\.json/);
+});
+
+test('remote guards stay main-only when metadata is prepared for tab association', t => {
+  const dir = fixtureDir(t); fs.writeFileSync(path.join(dir, 'remote.json'), JSON.stringify({ remote: true, device: 'remote-device', claudePid: 1234, updatedAt: new Date().toISOString() }));
+  const [row] = meta.readMetadata(dir, Date.now(), { isAlive: () => true }); assert.equal(row.remote, true); assert.equal(row.device, true);
+  assert(!JSON.stringify(row).includes('remote-device')); assert(!Object.keys(row).includes('remote')); assert(!Object.keys(row).includes('device'));
+  fs.writeFileSync(path.join(dir, 'prefix.json'), JSON.stringify({ sessionId: 'remote:reported', claudePid: 1235, updatedAt: new Date().toISOString() }));
+  const prefixed = meta.readMetadata(dir, Date.now(), { isAlive: () => true }).find(r => r.pid === 1235); assert.equal(prefixed.remote, true); assert(!JSON.stringify(prefixed).includes('remote:reported'));
 });
