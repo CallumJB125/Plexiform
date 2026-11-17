@@ -208,47 +208,84 @@ function readSpend(dataDir, now = Date.now()) {
   return out;
 }
 
-// Newest CI/PR signal per branch from Plexiform's GitHub poll cache. Text only.
-function readCi(dataDir) {
+// CI is a recent repository/branch event, never proof about this session or
+// current commit: the upstream cache has no head SHA. Join only a canonical
+// GitHub origin and a consistent GitHub run identity; missing identity is null.
+const CI_FRESH_MS = 15 * 60 * 1000;
+const githubRepo = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(value) && !value.endsWith('/.') && !value.endsWith('/..') ? value.toLowerCase() : null;
+const ciKey = (repo, branch) => JSON.stringify([repo, branch]);
+function originRepo(output) {
+  const urls = String(output).trim().split('\n');
+  const repos = urls.map(url => {
+    const m = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^?#\s]+?)\/?$/.exec(url);
+    return m ? githubRepo(m[1].replace(/\.git$/, '')) : null;
+  });
+  return repos.length && repos.every(repo => repo && repo === repos[0]) ? repos[0] : null;
+}
+function readCi(dataDir, now = Date.now()) {
   const out = new Map();
   try {
     const doc = readJsonCached(path.join(dataDir, 'git-signals.json'), 4 * 1024 * 1024);
     const items = [...(Array.isArray(doc?.recent) ? doc.recent : []), ...(Array.isArray(doc?.events) ? doc.events : [])].slice(0, 2000);
     for (const e of items) {
-      if (!e || typeof e.branch !== 'string' || typeof e.signal !== 'string') continue;
-      const at = Date.parse(e.at); if (!Number.isFinite(at)) continue;
-      const seen = out.get(e.branch); if (seen && seen.at >= at) continue;
-      const pr = /\/pull\/([1-9][0-9]{0,9})$/.exec(typeof e.url === 'string' ? e.url : '');
-      out.set(e.branch, { at, signal: text(e.signal, 32), label: text(e.signal.replace(/-/g, ' '), 40), title: text(e.title, 60), pr: pr ? Number(pr[1]) : null, repo: text(e.repo, 80) });
+      if (!e || typeof e.branch !== 'string' || !e.branch || e.branch.length > 1024 || /[\u0000-\u0020\u007f]/.test(e.branch)) continue;
+      const repo = githubRepo(e.repo), at = Date.parse(e.at);
+      if (!repo || !Number.isFinite(at) || now - at > CI_FRESH_MS || at - now > 60000) continue;
+      const run = /^run:([^:]+):([1-9][0-9]{0,19}):([1-9][0-9]{0,9}):(success|failure|timed_out|startup_failure)$/.exec(e.id);
+      const url = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/([1-9][0-9]{0,19})$/.exec(e.url);
+      if (!run || !url || githubRepo(run[1]) !== repo || githubRepo(url[1]) !== repo || run[2] !== url[2]) continue;
+      const passed = run[4] === 'success';
+      if (!(passed ? ['ci-passed', 'deploy-finished'] : ['ci-failed', 'deploy-failed']).includes(e.signal)) continue;
+      const key = ciKey(repo, e.branch), seen = out.get(key);
+      if (seen && seen.at > at) continue;
+      const identity = `${repo}:${run[2]}:${run[3]}:${run[4]}:${e.signal}`;
+      if (seen && seen.at === at) {
+        if (seen.identity !== identity) out.set(key, { at, ambiguous: true });
+        continue;
+      }
+      out.set(key, { at, identity, signal: e.signal, label: e.signal.replace(/-/g, ' '), title: text(e.title, 60), repo, branch: text(e.branch, 120), scope: 'repository-branch-event' });
     }
-  } catch { /* no GitHub poll: CI stays unavailable */ }
+  } catch { /* no trustworthy GitHub poll: CI stays unavailable */ }
   return out;
 }
+function ciForRepository(index, info, now = Date.now()) {
+  if (!info?.repo || !info.branchRef) return null;
+  const event = index.get(ciKey(info.repo, info.branchRef));
+  if (!event || event.ambiguous || now - event.at > CI_FRESH_MS || event.at - now > 60000) return null;
+  const { identity, ...view } = event;
+  return { ...view, ago_ms: Math.max(0, now - event.at) };
+}
 
-// Branch and uncommitted files for a folder. Read-only: --no-optional-locks
-// keeps git from refreshing the index of a repository an agent is using.
+// Read-only local status and origin, with fixed arguments and no network.
+// --no-optional-locks keeps git from refreshing an agent's index. A failed or
+// ambiguous origin lookup must not discard useful branch/change information.
 function gitInfo(cwd, { timeout = 2000 } = {}) {
   return new Promise((resolve) => {
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return resolve(null);
-    execFile('/usr/bin/git', ['--no-optional-locks', '-C', cwd, 'status', '--porcelain=v1', '-b', '-z', '--untracked-files=normal'], { timeout, maxBuffer: 1024 * 1024, env: { PATH: '/usr/bin:/bin', GIT_TERMINAL_PROMPT: '0' } }, (error, stdout) => {
+    const options = { timeout, maxBuffer: 1024 * 1024, env: { PATH: '/usr/bin:/bin', GIT_TERMINAL_PROMPT: '0' } };
+    execFile('/usr/bin/git', ['--no-optional-locks', '-C', cwd, 'status', '--porcelain=v1', '-b', '-z', '--untracked-files=normal'], options, (error, stdout) => { // privacy-flow: terminal-git-local
       if (error) return resolve(null);
-      resolve(parseStatus(stdout));
+      const info = parseStatus(stdout);
+      execFile('/usr/bin/git', ['--no-optional-locks', '-C', cwd, 'config', '--local', '--get-all', 'remote.origin.url'], options, (remoteError, urls) => { // privacy-flow: terminal-git-local
+        resolve({ ...info, repo: remoteError ? null : originRepo(urls) });
+      });
     });
   });
 }
 function parseStatus(stdout) {
-  const parts = String(stdout).split('\0'); let branch = null; const files = [];
+  const parts = String(stdout).split('\0'); let branch = null, branchRef = null; const files = [];
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i]; if (!p) continue;
     if (p.startsWith('## ')) {
       const head = p.slice(3);
+      branchRef = /^(?:No commits yet on |HEAD \(no branch\))/.test(head) ? null : head.split('...')[0];
       branch = /^No commits yet on /.test(head) ? head.slice(18) : /^HEAD \(no branch\)/.test(head) ? 'detached HEAD' : head.split('...')[0];
       continue;
     }
     files.push({ state: p.slice(0, 2).trim() || '?', path: text(p.slice(3), 160) });
     if (p[0] === 'R' || p[0] === 'C') i++; // rename source path follows
   }
-  return { branch: text(branch, 120) || null, changed: files.length, files: files.slice(0, 8) };
+  return { branch: text(branch, 120) || null, branchRef, changed: files.length, files: files.slice(0, 8) };
 }
 
 const LANE_MS = 60 * 60 * 1000;
@@ -536,4 +573,4 @@ function trackTimeline(history, rows, now = Date.now()) {
 const TIMELINE_CAP = 400;
 const LANE_LABEL = { working: 'Working', needs: 'Needs you', check: 'Finished', idle: 'Idle', stuck: 'Needs attention' };
 
-module.exports = { readMetadata, readSpend, readCi, readRoster, readTrace, readBus, readCards, boardView, clearCache, cacheStats, trackAgents, gitInfo, parseStatus, trackTimeline, bucketOf, SIGNALS, PRICES, priceKey, costOf, modelLabel };
+module.exports = { readMetadata, readSpend, readCi, ciForRepository, originRepo, readRoster, readTrace, readBus, readCards, boardView, clearCache, cacheStats, trackAgents, gitInfo, parseStatus, trackTimeline, bucketOf, SIGNALS, PRICES, priceKey, costOf, modelLabel };

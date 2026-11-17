@@ -96,7 +96,7 @@
         doing, waitingOn: row?.waitingOn || null,
         elapsed: row ? (row.bucket === 'working' ? row.working_ms ?? row.since_ms : row.since_ms) : startedMs,
         quietFor: row ? row.since_ms : running(session) ? 0 : startedMs,
-        started: row?.started_ms ?? startedMs, cost: row?.cost?.usd, detached: detached.has(session.sessionId),
+        started: row?.started_ms ?? startedMs, cost: row?.cost?.scope === 'folder-today' ? row.cost.usd : null, detached: detached.has(session.sessionId),
         failed: !running(session) && Number.isSafeInteger(session.exit?.code) && session.exit.code !== 0,
       });
     }
@@ -107,7 +107,7 @@
         tool: row.tool || 'AI', provider: row.provider, project: row.project || 'Unknown folder', branch: row.branch || null,
         doing: row.doing, waitingOn: row.waitingOn || null,
         elapsed: row.bucket === 'working' ? row.working_ms ?? row.since_ms : row.since_ms, quietFor: row.since_ms,
-        started: row.started_ms, cost: row.cost?.usd, detached: false, failed: false,
+        started: row.started_ms, cost: row.cost?.scope === 'folder-today' ? row.cost.usd : null, detached: false, failed: false,
       });
     }
     for (const item of list) {
@@ -602,7 +602,7 @@
   }
 
   // ---- Session: header, rail, status line, read-only detail --------------
-  const ciText = ci => ci ? [ci.pr ? `#${ci.pr}` : null, ci.label].filter(Boolean).join(' · ') : null;
+  const ciText = ci => ci?.scope === 'repository-branch-event' ? `Repository ${ci.repo} · ${ci.branch} · ${ci.label} event` : null;
   const LIVE_SUB = s => s === 'working' || s === 'running' || s === 'waiting';
   const SUB_STATE = s => s === 'working' || s === 'running' ? 'working' : s === 'waiting' ? 'needs' : s === 'failed' ? 'stuck' : s === 'done' ? 'check' : 'idle';
   function renderSessionHead(item) {
@@ -615,8 +615,8 @@
     if (item.branch) chips.push(el('span', 'chip mono', item.branch));
     const changes = row.changes || item.session?.changes;
     if (changes?.count) chips.push(el('span', 'chip mono', `${changes.count} uncommitted`));
-    if (row.ci) chips.push(el('span', `chip mono ${/fail/.test(row.ci.signal) ? 'bad' : /pass|success/.test(row.ci.signal) ? 'ok' : ''}`, ciText(row.ci)));
-    if (Number.isFinite(item.cost)) chips.push(el('span', 'chip', `${money(item.cost)} today`));
+    if (ciText(row.ci)) chips.push(el('span', `chip mono ${/fail/.test(row.ci.signal) ? 'bad' : /pass|success/.test(row.ci.signal) ? 'ok' : ''}`, ciText(row.ci)));
+    if (Number.isFinite(item.cost)) chips.push(el('span', 'chip', `${money(item.cost)} folder today`));
     $('session-chips').replaceChildren(...chips);
     $('detach').hidden = item.type !== 'tab'; $('stop').hidden = item.type !== 'tab';
     $('stop').disabled = item.type !== 'tab' || !running(item.session);
@@ -708,8 +708,8 @@
     now.append(el('div', 'now-text', item.waitingOn || item.doing), el('div', 'now-meta', `${STATUS[item.status].label} for ${dur(since(item.elapsed))}${row.quiet ? ' · no hook update in 10 minutes' : ''}`));
     now.append(el('p', 'readonly-note', row.hostApp ? `This session runs in ${row.hostApp}. Plexiform Terminal shows its status but never sends it input — reply there.` : 'This session runs in another app. Plexiform Terminal shows its status but never sends it input.'));
     const facts = el('dl', 'facts');
-    const pairs = [['Branch', item.branch || DASH, true], ['Changes', row.changes ? (row.changes.count ? `${row.changes.count} uncommitted` : 'Clean') : DASH], ['PR / CI', ciText(row.ci) || DASH],
-      ['Tasks', row.tasks ? `${row.tasks.done} of ${row.tasks.created} done` : DASH], ['Spend today', Number.isFinite(item.cost) ? `${money(item.cost)} in this folder` : DASH],
+    const pairs = [['Branch', item.branch || DASH, true], ['Changes', row.changes ? (row.changes.count ? `${row.changes.count} uncommitted` : 'Clean') : DASH], ['Repository CI event', ciText(row.ci) || DASH],
+      ['Tasks', row.tasks ? `${row.tasks.done} of ${row.tasks.created} done` : DASH], ['Folder spend today', Number.isFinite(item.cost) ? `${money(item.cost)} · all sessions in this folder` : DASH],
       ['Started', finite(item.started) ? ago(since(item.started)) : DASH], ['Last report', ago(since(row.age_ms))]];
     const board = boardOf(item);
     if (board) pairs.push(['Board', [board.label, board.why].filter(Boolean).join(' · ')]);

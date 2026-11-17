@@ -11,7 +11,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
   const { KeeperClient } = require('./keeper-client');
   const { inputNeedsReview, waitForPasteFocus } = require('./input');
   const { associateTabs } = require('./tab-association');
-  const { readMetadata, readSpend, readCi, readRoster, readBus, readCards, gitInfo, trackTimeline, trackAgents } = require('./metadata');
+  const { readMetadata, readSpend, readCi, ciForRepository, readRoster, readBus, readCards, gitInfo, trackTimeline, trackAgents } = require('./metadata');
   const takeover = require('./takeover');
   const native = require('./native/keeper-socket/keeper-socket.node');
   let window, client, sessions = [], rows = [], active = null, channel = null, selectedEpoch = 0, attaching = null;
@@ -67,7 +67,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
         const info = git(row.cwd);
         row.tabId = tabAssociations.get(row.id) ?? null;
         row.branch = info?.branch ?? null; row.changes = info ? { count: info.changed, files: info.files } : null;
-        row.ci = row.branch && ci.get(row.branch) ? { ...ci.get(row.branch), ago_ms: Date.now() - ci.get(row.branch).at } : null;
+        row.ci = ciForRepository(ci, info);
         const usd = row.cwd ? spend.byCwd.get(row.cwd) : undefined;
         row.cost = Number.isFinite(usd) ? { usd: Math.round(usd * 100) / 100, scope: 'folder-today' } : null;
         const me = row.key ? roster.self.get(row.key) : null;

@@ -60,16 +60,54 @@ test('spend today is computed from the usage rollup and is null without one', (t
   const spend = meta.readSpend(dir, now);
   assert.equal(spend.usd, 7.5); assert.equal(spend.unpricedTurns, 3); assert.equal(spend.byCwd.get('/x/a'), 7.5);
 });
-test('CI keeps the newest signal per branch and extracts only a PR number', (t) => {
-  const dir = fixtureDir(t);
-  fs.writeFileSync(path.join(dir, 'git-signals.json'), JSON.stringify({ recent: [{ branch: 'b', signal: 'ci-failed', at: '2026-11-06T10:00:00Z', url: 'https://github.com/o/r/pull/12', title: 'CI' }, { branch: 'b', signal: 'ci-passed', at: '2026-11-06T11:00:00Z', url: 'javascript:alert(1)' }] }));
-  const ci = meta.readCi(dir).get('b');
-  assert.equal(ci.signal, 'ci-passed'); assert.equal(ci.pr, null); assert.equal(ci.label, 'ci passed');
+const runEvent = (repo, now, overrides = {}) => ({ repo, branch: 'main', id: `run:${repo}:123:1:failure`, url: `https://github.com/${repo}/actions/runs/123`, signal: 'deploy-failed', at: new Date(now - 1000).toISOString(), ...overrides });
+const writeCi = (dir, events) => { meta.clearCache(); fs.writeFileSync(path.join(dir, 'git-signals.json'), JSON.stringify({ recent: events, events })); };
+test('two repositories sharing main never share their CI event; missing and ambiguous origins keep git metrics', async (t) => {
+  const dir = fixtureDir(t), now = Date.now();
+  const git = (cwd, args) => require('node:child_process').execFileSync('/usr/bin/git', ['--no-optional-locks', '-C', cwd, ...args], { env: { PATH: '/usr/bin:/bin', HOME: dir, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8' });
+  const create = (name, origin) => {
+    const cwd = path.join(dir, name); fs.mkdirSync(cwd); git(cwd, ['init', '-q', '-b', 'main']);
+    git(cwd, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'fixture']);
+    fs.writeFileSync(path.join(cwd, 'changed.txt'), 'untracked');
+    if (origin) git(cwd, ['config', '--local', 'remote.origin.url', origin]);
+    return cwd;
+  };
+  const first = create('first', 'git@github.com:Example/First.git'), second = create('second', 'https://github.com/Example/Second.git'), local = create('local');
+  writeCi(dir, [runEvent('Example/First', now)]);
+  const index = meta.readCi(dir, now), firstInfo = await meta.gitInfo(first), secondInfo = await meta.gitInfo(second), localInfo = await meta.gitInfo(local);
+  for (const info of [firstInfo, secondInfo, localInfo]) { assert.equal(info.branch, 'main'); assert.equal(info.changed, 1); assert.equal(info.files[0].path, 'changed.txt'); }
+  assert.equal(meta.ciForRepository(index, firstInfo, now).repo, 'example/first');
+  assert.equal(meta.ciForRepository(index, secondInfo, now), null, 'unrelated main must not show first repo deploy failure');
+  assert.equal(meta.ciForRepository(index, localInfo, now), null);
+  git(first, ['config', '--local', '--add', 'remote.origin.url', 'https://github.com/Example/Second.git']);
+  const ambiguous = await meta.gitInfo(first); assert.equal(ambiguous.repo, null); assert.equal(ambiguous.branch, 'main'); assert.equal(ambiguous.changed, 1); assert.equal(meta.ciForRepository(index, ambiguous, now), null);
+  assert.equal(meta.ciForRepository(index, { ...firstInfo, branchRef: 'other' }, now), null);
+  assert.equal(meta.ciForRepository(index, firstInfo, now + 16 * 60000), null, 'cached events expire at selection too');
+});
+test('CI fails closed for untrusted run identity, URL, conclusion, age and ambiguous latest run', (t) => {
+  const dir = fixtureDir(t), now = Date.now(), info = { repo: 'example/first', branchRef: 'main' };
+  for (const bad of [
+    { repo: null }, { id: null }, { id: 'run:Example/Other:123:1:failure' }, { url: 'https://github.com/Example/Other/actions/runs/123' },
+    { url: 'https://github.com.evil/Example/First/actions/runs/123' }, { url: 'https://github.com/Example/First/actions/runs/124' },
+    { url: 'https://github.com/Example/First/pull/123' }, { signal: 'ci-passed' }, { signal: 'review-approved' },
+    { at: new Date(now - 16 * 60000).toISOString() }, { at: new Date(now + 61000).toISOString() },
+  ]) { writeCi(dir, [runEvent('Example/First', now, bad)]); assert.equal(meta.ciForRepository(meta.readCi(dir, now), info, now), null, JSON.stringify(bad)); }
+  const older = runEvent('Example/First', now, { at: new Date(now - 2000).toISOString() });
+  const newer = runEvent('Example/First', now, { id: 'run:Example/First:124:2:success', url: 'https://github.com/Example/First/actions/runs/124', signal: 'ci-passed' });
+  writeCi(dir, [older, newer]); assert.equal(meta.ciForRepository(meta.readCi(dir, now), info, now).signal, 'ci-passed');
+  writeCi(dir, [runEvent('Example/First', now), newer]); assert.equal(meta.ciForRepository(meta.readCi(dir, now), info, now), null, 'same-time conflicting run is unavailable');
+});
+test('origin normalization accepts only unambiguous canonical GitHub URLs', () => {
+  for (const url of ['https://github.com/Example/First.git', 'ssh://git@github.com/Example/First.git', 'git@github.com:Example/First.git']) assert.equal(meta.originRepo(url), 'example/first');
+  for (const url of ['', 'https://github.com.evil/o/r', 'https://user:password@github.com/o/r', 'file:///o/r', 'https://github.com/o/r?x=1', 'https://github.com/o/r\nhttps://gitlab.com/o/r']) assert.equal(meta.originRepo(url), null);
 });
 test('git status parsing handles branches, renames and fresh repos', () => {
   const out = meta.parseStatus('## feat/x...origin/feat/x [ahead 1]\0 M a.js\0R  new.js\0old.js\0?? b.js\0');
   assert.equal(out.branch, 'feat/x'); assert.equal(out.changed, 3); assert.deepEqual(out.files.map((f) => f.path), ['a.js', 'new.js', 'b.js']);
   assert.equal(meta.parseStatus('## No commits yet on main\0').branch, 'main');
+  assert.equal(meta.parseStatus('## No commits yet on main\0').branchRef, null);
+  assert.equal(meta.parseStatus('## HEAD (no branch)\0').branchRef, null);
+  const longBranch = 'a'.repeat(121); assert.equal(meta.parseStatus(`## ${longBranch}\0`).branchRef, longBranch); assert.equal(meta.parseStatus(`## ${longBranch}\0`).branch.length, 120);
 });
 test('timeline records transitions once and forgets ended sessions', () => {
   const history = new Map(), row = { id: 'a', bucket: 'working', doing: 'Thinking', since_ms: 0, started_ms: 1000 };
@@ -121,7 +159,7 @@ test('packaged app declares take-over and .command handling without claiming the
   assert.equal(config.mac.extendInfo.PlexiformTakeover, true);
   assert.deepEqual(config.fileAssociations.map((a) => [a.ext, a.rank]), [['command', 'Alternate']]);
   assert(config.files.includes('takeover.js'));
-  assert.equal(require('../package.json').version, '0.3.4');
+  assert.equal(require('../package.json').version, '0.3.5');
   const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
   assert.doesNotMatch(main, /showOpenDialog/, 'new tabs open without a folder picker');
 });
