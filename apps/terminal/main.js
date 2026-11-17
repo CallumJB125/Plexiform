@@ -110,7 +110,7 @@ if (blocked.some((x) => app.commandLine.hasSwitch(x)) || process.argv.some((x) =
         current(); if (choice.canceled || choice.filePaths?.length !== 1) return { cancelled: true };
         cwd = choice.filePaths[0];
       }
-      const project = await projectReader.snapshot(cwd); current();
+      const project = await projectReader.snapshot(cwd, { query: value.query ?? '' }); current();
       projectFolders.set(id, cwd); projectTokens.set(id, project.token);
       if (value.action === 'open') chosenProjects.add(id);
       return { project };

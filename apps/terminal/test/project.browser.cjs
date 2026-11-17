@@ -19,16 +19,19 @@ const { pathToFileURL } = require('node:url'); const { chromium } = require('pla
       ], bus: { enabled: true, halted: false, peers: 2 }, handoffs: [], notes: [{ from: 'codex-fixture-ab12', to: 'claude-fixture-ab12', ago_ms: 0 }] };
       window.terminal = {
         ready: async () => fixtureState,
-        select: async id => { fixtureCalls.push({ op: 'select', id }); fixtureEvents.data({ sessionId: id, data: btoa('retained terminal output\r\n') }); return { ok: true }; },
+        select: async id => { fixtureCalls.push({ op: 'select', id }); if (window.fixtureSelectDelay) await new Promise(resolve => window.finishFixtureSelect = resolve); window.fixtureSelected = id; fixtureEvents.data({ sessionId: id, data: btoa('retained terminal output\r\n') }); return { ok: true }; },
         write: async value => { fixtureCalls.push({ op: 'write', value }); return { ok: true }; }, resize: async () => ({ ok: true }),
         onData: cb => fixtureEvents.data = cb, onState: cb => fixtureEvents.state = cb, onNotice: cb => fixtureEvents.notice = cb, onOpen: cb => fixtureEvents.open = cb,
         project: async value => {
           fixtureCalls.push({ op: 'project', value });
+          if (value.sessionId !== window.fixtureSelected) throw Error('Project read preceded session selection');
           if (fixtureProjectError) return { error: 'Choose a local project folder.' };
           if (value.action === 'file') {
             if (fixtureDelay) return new Promise(resolve => window.finishFixtureFile = () => resolve({ file: { id: value.fileId, path: 'one.js', content: 'STALE_FIRST_PROJECT', diff: '+stale' } }));
             return { file: { id: value.fileId, path: 'one.js', content: '<img src=x onerror="window.INJECTED=true">\nconst answer = 42;', diff: 'WORKING CHANGES\n+const answer = 42;', capturedAt: Date.now() } };
           }
+          if (value.query === 'slow') await new Promise(resolve => window.finishFixtureSearch = resolve);
+          if (value.query === 'beyond') return { project: { token: value.sessionId, scope: value.sessionId, name: value.sessionId + ' project', folder: '/fixture/' + value.sessionId, branch: 'main', changed: 1, totalFiles: 1833, matchingFiles: 1, files: [{ id: 'beyond', path: 'beyond-limit.js', state: '' }], capturedAt: Date.now() } };
           return { project: { token: value.sessionId, scope: window.fixtureOtherProject ? 'another-checkout' : value.sessionId, name: value.sessionId + ' project', folder: '/fixture/' + value.sessionId, branch: 'main', changed: 1, totalFiles: 2, capturedAt: Date.now(), files: [{ id: 'one', path: 'one.js', state: 'M' }, { id: 'two', path: 'src/two.js', state: '' }] } };
         },
       };
@@ -39,6 +42,11 @@ const { pathToFileURL } = require('node:url'); const { chromium } = require('pla
     await page.evaluate(() => window.originalTerminal = document.querySelector('.xterm'));
     await page.locator('#mode-project').click(); await page.locator('.project-file').first().waitFor();
     assert.equal(await page.locator('#project-name').textContent(), 'first project');
+    await page.locator('#project-search').fill('slow'); await page.waitForFunction(() => typeof finishFixtureSearch === 'function');
+    await page.locator('#project-search').fill('beyond'); await page.evaluate(() => finishFixtureSearch());
+    await page.waitForFunction(() => document.querySelector('.project-file')?.title === 'beyond-limit.js');
+    assert.match(await page.locator('#project-summary').textContent(), /1833 files.*1 matches/);
+    await page.locator('#project-search').fill(''); await page.waitForFunction(() => document.querySelectorAll('.project-file').length === 2);
     await page.locator('.project-file').first().click(); await page.waitForFunction(() => document.querySelector('#project-code').textContent.includes('answer = 42'));
     assert.equal(await page.locator('#project-code img').count(), 0); assert.equal(await page.evaluate(() => window.INJECTED), undefined);
     await page.locator('#project-diff').click(); assert.match(await page.locator('#project-code').textContent(), /WORKING CHANGES/);
@@ -69,7 +77,12 @@ const { pathToFileURL } = require('node:url'); const { chromium } = require('pla
     await page.waitForFunction(() => document.querySelector('#project-summary').textContent.includes('2 files'));
     assert(!await page.locator('#notice').isVisible(), 'successful refresh leaves no stale project notice');
     await page.evaluate(() => fixtureDelay = true); await page.locator('.project-file').first().click(); await page.waitForFunction(() => typeof finishFixtureFile === 'function');
-    await page.locator('.srow').filter({ hasText: 'second' }).click(); await page.waitForFunction(() => document.querySelector('#project-name').textContent === 'second project');
+    await page.evaluate(() => fixtureSelectDelay = true);
+    await page.locator('.srow').filter({ hasText: 'second' }).click();
+    await page.waitForFunction(() => typeof finishFixtureSelect === 'function');
+    assert.equal(await page.evaluate(() => fixtureCalls.filter(c => c.op === 'project' && c.value.sessionId === 'second').length), 0, 'project reads wait for keeper selection');
+    await page.evaluate(() => { fixtureSelectDelay = false; finishFixtureSelect(); });
+    await page.waitForFunction(() => document.querySelector('#project-name').textContent === 'second project');
     await page.evaluate(() => finishFixtureFile()); assert(!await page.locator('#project-code').textContent().then(t => t.includes('STALE_FIRST_PROJECT')), 'late file reads never cross session selection');
     await page.evaluate(() => fixtureEvents.open({ sessionId: 'first' }));
     await page.waitForFunction(() => document.querySelector('#mode-terminal').getAttribute('aria-pressed') === 'true');

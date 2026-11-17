@@ -4,6 +4,7 @@
 window.createProjectView = ({ api, onChange = () => {} }) => {
   const $ = id => document.getElementById(id);
   let sessionId = null, project = null, file = null, fileId = null, mode = 'file', serial = 0, visible = false, loading = false, attempted = false;
+  let searchTimer = null;
   const safe = value => String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '');
   const check = result => { if (result?.error) throw Error(result.error); return result; };
   function preview() {
@@ -43,15 +44,15 @@ window.createProjectView = ({ api, onChange = () => {} }) => {
   async function load(action = 'snapshot') {
     if (!sessionId || loading || typeof api.project !== 'function') return;
     attempted = true;
-    const request = ++serial, target = sessionId, previous = project; loading = true;
+    const request = ++serial, target = sessionId, previous = project, query = $('project-search').value; loading = true;
     $('project-refresh').disabled = true; $('project-open').disabled = true;
     try {
-      const result = check(await api.project({ action, sessionId: target }));
-      if (request !== serial || target !== sessionId || result.cancelled) return;
+      const result = check(await api.project({ action, sessionId: target, query }));
+      if (request !== serial || target !== sessionId || query !== $('project-search').value || result.cancelled) return;
       project = result.project;
       if (!project || !Array.isArray(project.files)) throw Error('Project information is unavailable.');
       $('project-name').textContent = project.name;
-      $('project-summary').textContent = `${project.branch} · ${project.changed} changed · ${project.totalFiles} files${project.limited ? ' · first 800 shown' : ''}`;
+      $('project-summary').textContent = `${project.branch} · ${project.changed} changed · ${project.totalFiles} files${query ? ` · ${project.matchingFiles ?? project.files.length} matches` : ''}${project.limited ? ' · first 800 shown; search all files' : ''}`;
       $('project-footer').textContent = `${project.folder} · read-only · refreshed ${new Date(project.capturedAt).toLocaleTimeString()}`;
       if (previous?.folder !== project.folder) { fileId = null; file = null; }
       files(); preview();
@@ -63,18 +64,25 @@ window.createProjectView = ({ api, onChange = () => {} }) => {
         project = null; file = null; fileId = null; files(); preview();
         $('project-summary').textContent = safe(error.message); $('project-footer').textContent = 'Project unavailable · local files were not changed';
       }
-    } finally { loading = false; $('project-refresh').disabled = false; $('project-open').disabled = false; onChange(); }
+    } finally {
+      loading = false; $('project-refresh').disabled = false; $('project-open').disabled = false; onChange();
+      // A query or session can change while a bounded Git read is in flight.
+      if (visible && (!attempted || query !== $('project-search').value)) void load();
+    }
   }
   $('project-open').addEventListener('click', () => { void load('open'); });
   $('project-refresh').addEventListener('click', () => { void load(); });
-  $('project-search').addEventListener('input', files);
+  $('project-search').addEventListener('input', () => {
+    ++serial; files(); clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { void load(); }, 180);
+  });
   for (const name of ['source', 'diff']) $('project-' + name).addEventListener('click', () => { mode = name === 'source' ? 'file' : 'diff'; preview(); });
   setInterval(() => { if (visible && document.hasFocus() && !document.hidden) void load(); }, 15000);
   return {
     scope(id) { return id === sessionId ? project?.scope ?? null : null; },
     show(id, on) {
       visible = on;
-      if (id !== sessionId) { ++serial; sessionId = id; project = null; file = null; fileId = null; attempted = false; $('project-search').value = ''; $('project-name').textContent = 'Project'; files(); preview(); }
+      if (id !== sessionId) { ++serial; clearTimeout(searchTimer); sessionId = id; project = null; file = null; fileId = null; attempted = false; $('project-search').value = ''; $('project-name').textContent = 'Project'; files(); preview(); }
       if (visible && !attempted && !loading) void load();
     },
   };

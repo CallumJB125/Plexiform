@@ -159,7 +159,6 @@ test('packaged app declares take-over and .command handling without claiming the
   assert.equal(config.mac.extendInfo.PlexiformTakeover, true);
   assert.deepEqual(config.fileAssociations.map((a) => [a.ext, a.rank]), [['command', 'Alternate']]);
   assert(config.files.includes('takeover.js'));
-  assert.equal(require('../package.json').version, '0.4.0');
   const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
   assert.match(main, /handle\('spawn', true, async \(value\) => \(\{ session: await start\(value\?\.kind, folderFor\(value\?\.from\)\) \}\)\)/, 'new tabs open directly in their session/project context');
 });

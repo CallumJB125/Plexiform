@@ -30,7 +30,8 @@ function changesOf(output) {
 }
 function createProjectReader({ now = Date.now } = {}) {
   const capabilities = new Map();
-  async function snapshot(cwd) {
+  async function snapshot(cwd, { query = '' } = {}) {
+    if (typeof query !== 'string' || query.length > 200) throw Error('Use a file search of 200 characters or fewer.');
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw Error('Choose a local project folder.');
     const root = await fs.realpath((await git(cwd, ['rev-parse', '--show-toplevel'])).trim());
     if (root === path.parse(root).root || root === await fs.realpath(os.homedir())) throw Error('Choose a specific project checkout.');
@@ -42,8 +43,11 @@ function createProjectReader({ now = Date.now } = {}) {
     const changes = changesOf(status);
     // Include tracked deletions so their staged/working diff remains reviewable.
     const names = [...new Set([...listed.split('\0'), ...changes.keys()])].filter(safeRelative).filter(n => !n.endsWith('/')).sort();
+    const matches = names.filter(name => name.toLowerCase().includes(query.toLowerCase()));
+    // Keep changed files easy to reach without hiding the rest from search.
+    matches.sort((a, b) => Number(changes.has(b)) - Number(changes.has(a)) || a.localeCompare(b));
     const token = crypto.randomBytes(20).toString('hex'), files = new Map();
-    for (const name of names.slice(0, MAX_FILES)) {
+    for (const name of matches.slice(0, MAX_FILES)) {
       const id = crypto.createHash('sha256').update(root + '\0' + name).digest('hex').slice(0, 24);
       files.set(id, name);
     }
@@ -51,7 +55,7 @@ function createProjectReader({ now = Date.now } = {}) {
     while (capabilities.size >= 8) capabilities.delete(capabilities.keys().next().value);
     capabilities.set(token, { root, files, at: now() });
     return { token, scope: scopeForRoot(root), name: label(path.basename(root)), folder: label(root), branch: label(branch.trim()), changed: changes.size,
-      totalFiles: names.length, limited: names.length > MAX_FILES, capturedAt: now(),
+      totalFiles: names.length, matchingFiles: matches.length, query, limited: matches.length > MAX_FILES, capturedAt: now(),
       files: [...files].map(([id, name]) => ({ id, path: label(name), state: changes.get(name) || ([...changes.keys()].some(p => p.endsWith('/') && name.startsWith(p)) ? '??' : '') })) };
   }
   async function read(token, id) {

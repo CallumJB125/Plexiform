@@ -57,3 +57,20 @@ test('expired file grants and non-repository folders fail closed', async t => {
   now += 6 * 60 * 1000; await assert.rejects(reader.read(project.token, project.files[0].id), /Refresh/);
   await assert.rejects(reader.snapshot(os.tmpdir()), /Project information/);
 });
+test('search covers files beyond the preview cap and prioritises real changes', async t => {
+  const { dir, git } = await fixture(t), reader = createProjectReader();
+  await Promise.all(Array.from({ length: 805 }, (_, i) => fs.writeFile(path.join(dir, `file-${String(i).padStart(4, '0')}.js`), 'fixture\n')));
+  await fs.writeFile(path.join(dir, 'z-changed.js'), 'before\n');
+  git(['add', '.']); git(['commit', '-qm', 'large fixture']);
+  await fs.writeFile(path.join(dir, 'z-changed.js'), 'after\n');
+  const first = await reader.snapshot(dir);
+  assert.equal(first.files.length, 800); assert.equal(first.totalFiles, 807); assert.equal(first.limited, true);
+  assert.equal(first.files[0].path, 'z-changed.js');
+  assert(!first.files.some(f => f.path === 'file-0804.js'));
+  const found = await reader.snapshot(dir, { query: 'FILE-0804' });
+  assert.equal(found.matchingFiles, 1); assert.equal(found.totalFiles, 807); assert.equal(found.limited, false);
+  assert.equal(found.files[0].path, 'file-0804.js');
+  assert.equal((await reader.read(found.token, found.files[0].id)).content, 'fixture\n');
+  await assert.rejects(reader.snapshot(dir, { query: 'a'.repeat(201) }), /200 characters/);
+  await assert.rejects(reader.snapshot(dir, { query: {} }), /200 characters/);
+});

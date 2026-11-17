@@ -216,30 +216,31 @@
     });
     scheduleFit();
   }
-  let connection = '';
+  let connection = '', selectedId = null;
   async function openTab(sessionId, { focus = true } = {}) {
     const session = sessionById(sessionId);
     if (!session) return;
     detached.delete(sessionId);
     if (activeId === sessionId && term) { show({ name: 'session', key: `k:${sessionId}` }); scheduleFit(); if (focus) term.focus(); return; }
     const selection = ++selecting;
-    activeId = sessionId; show({ name: 'session', key: `k:${sessionId}` });
+    selectedId = null; activeId = sessionId; show({ name: 'session', key: `k:${sessionId}` });
     $('terminal').hidden = false;
     createTerminal(); render();
     connection = 'Attaching…'; renderStatusline();
     try {
       checked(await api.select(sessionId));
       if (selection !== selecting || activeId !== sessionId) return;
+      selectedId = sessionId; renderSession();
       connectionText();
       scheduleFit();
-      if (focus) term?.focus();
+      if (focus && terminalShown()) term?.focus();
     } catch (error) {
       if (selection !== selecting) return;
       connection = 'Session unavailable'; renderStatusline(); notice(error.message);
     }
   }
   function closeTerminal() {
-    ++selecting; activeId = null; disposeTerminal(); $('terminal').hidden = true;
+    ++selecting; activeId = null; selectedId = null; disposeTerminal(); $('terminal').hidden = true;
   }
   function connectionText() {
     const session = sessionById(activeId);
@@ -775,7 +776,7 @@
     $('project-view').hidden = !tab || workspaceMode !== 'project';
     $('rail').hidden = !railVisible; $('rail-resizer').hidden = !railVisible;
     $('toggle-rail').setAttribute('aria-pressed', String(railVisible));
-    projectView.show(tab ? item.session.sessionId : null, tab && workspaceMode === 'project');
+    projectView.show(tab ? item.session.sessionId : null, tab && workspaceMode === 'project' && selectedId === item.session.sessionId);
     renderSessionHead(item); renderRail(item); renderStatusline();
     if (!tab) renderDetail(item);
   }
